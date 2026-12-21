@@ -1,0 +1,17 @@
+{
+  "name": "Zambia Monopoly",
+  "short_name": "ZM Monopoly",
+  "description": "Classic Monopoly set across all 10 provinces of Zambia in Zambian Kwacha (K).",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#e8eee6",
+  "theme_color": "#1f6f43",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
