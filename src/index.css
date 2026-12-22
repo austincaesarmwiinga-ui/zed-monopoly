@@ -1,37 +1,123 @@
 @import "tailwindcss";
 
 @layer base {
-  html, body, #root {
+  html,
+  body,
+  #root {
     margin: 0;
     padding: 0;
     width: 100%;
     height: 100dvh;
     overflow: hidden;
-    font-family: 'Trebuchet MS', 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     -webkit-tap-highlight-color: transparent;
     user-select: none;
+    background-color: #1b130e;
+    color: #f5efe6;
   }
 }
 
+.font-display {
+  font-family: 'Fraunces', Georgia, 'Times New Roman', serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
 :root {
-  --die-size: 52px;
+  --die-size: 46px;
+  --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (min-width: 640px) {
   :root {
-    --die-size: 64px;
+    --die-size: 56px;
   }
 }
 
-/* Classic Monopoly 11x11 board proportions */
+/* ================= OILED MUKWA WOOD TABLETOP BACKDROP ================= */
+.mukwa-table-bg {
+  background-color: #1a110c;
+  background-image:
+    radial-gradient(ellipse 75% 68% at 50% 48%, rgba(196, 134, 82, 0.14) 0%, rgba(44, 28, 18, 0.25) 52%, rgba(10, 6, 4, 0.78) 100%),
+    repeating-linear-gradient(
+      92deg,
+      rgba(255, 224, 192, 0.016) 0px,
+      rgba(255, 224, 192, 0.016) 2px,
+      transparent 2px,
+      transparent 9px,
+      rgba(0, 0, 0, 0.06) 9px,
+      rgba(0, 0, 0, 0.06) 13px
+    ),
+    linear-gradient(155deg, #2b1d14 0%, #1d130d 55%, #120b07 100%);
+}
+
+/* ================= BEVELED MUKWA & BRASS BOARD CASING ================= */
+.board-wood-frame {
+  padding: 6px;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #4b3222 0%, #2b1b12 48%, #1e120c 100%);
+  border: 1px solid rgba(212, 152, 98, 0.32);
+  box-shadow:
+    0 24px 54px rgba(0, 0, 0, 0.65),
+    0 6px 18px rgba(0, 0, 0, 0.48),
+    inset 0 1px 0 rgba(255, 222, 188, 0.22),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.55);
+}
+
+@media (min-width: 640px) {
+  .board-wood-frame {
+    padding: 9px;
+    border-radius: 12px;
+  }
+}
+
+/* Classic Monopoly 11x11 proportions on warm cotton-linen parchment */
 .monopoly-board {
   display: grid;
   grid-template-columns: 1.62fr repeat(9, 1fr) 1.62fr;
   grid-template-rows: 1.62fr repeat(9, 1fr) 1.62fr;
-  background-color: #111111;
-  gap: 1.5px;
-  border: 2.5px solid #111111;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+  background-color: #3a2b20;
+  gap: 1px;
+  border: 1.5px solid #2b1f16;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(255, 248, 236, 0.35);
+}
+
+/* Fine linen-paper weave texture for tiles and center mat */
+.linen-tile {
+  background-color: #f3ecdf;
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.32) 0%, rgba(168, 145, 114, 0.08) 100%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(92, 68, 44, 0.018) 0px,
+      rgba(92, 68, 44, 0.018) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(92, 68, 44, 0.016) 0px,
+      rgba(92, 68, 44, 0.016) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+}
+
+.linen-center {
+  background-color: #e7e1d2;
+  background-image:
+    radial-gradient(circle at 50% 50%, rgba(252, 248, 240, 0.52) 0%, rgba(214, 203, 181, 0.38) 72%, rgba(176, 161, 134, 0.42) 100%),
+    repeating-linear-gradient(
+      45deg,
+      rgba(82, 62, 40, 0.018) 0px,
+      rgba(82, 62, 40, 0.018) 1px,
+      transparent 1px,
+      transparent 4px
+    );
 }
 
 .tile-vertical-left {
@@ -43,14 +129,7 @@
   transform: rotate(180deg);
 }
 
-/* Atmospheric game table backdrop (Zambian emerald-teal vignette) */
-.mobile-table-bg {
-  background:
-    radial-gradient(circle at 50% 45%, rgba(255, 255, 255, 0.25) 0%, rgba(18, 66, 46, 0.22) 60%, rgba(10, 38, 27, 0.65) 100%),
-    linear-gradient(135deg, #c7dfd0 0%, #8eb89f 50%, #5b8f74 100%);
-}
-
-/* ================= TRUE 6-SIDED CSS 3D IVORY DICE ================= */
+/* ================= CARVED IVORY RESIN 3D DICE ================= */
 .die3d-cube {
   width: var(--die-size);
   height: var(--die-size);
@@ -63,152 +142,250 @@
   inset: 0;
   width: var(--die-size);
   height: var(--die-size);
-  border-radius: 10px;
-  background: radial-gradient(circle at 30% 25%, #ffffff 0%, #faf6eb 55%, #e5dcc5 100%);
-  border: 2px solid #26221c;
+  border-radius: 9px;
+  background: radial-gradient(circle at 28% 22%, #fffcf5 0%, #f5ecd9 52%, #ddd0b6 100%);
+  border: 1px solid rgba(112, 92, 66, 0.55);
   box-shadow:
-    inset 0 2px 4px rgba(255, 255, 255, 0.9),
-    inset 0 -3px 6px rgba(120, 104, 78, 0.38);
+    inset 0 2px 3px rgba(255, 255, 255, 0.9),
+    inset 0 -3px 6px rgba(105, 84, 56, 0.34),
+    inset 2px 0 3px rgba(255, 250, 240, 0.45),
+    inset -2px 0 4px rgba(96, 76, 50, 0.25);
   backface-visibility: hidden;
 }
 
 .die3d-pip {
-  background: radial-gradient(circle at 35% 30%, #3a3a3a 0%, #111111 65%, #000000 100%);
+  background: radial-gradient(circle at 38% 35%, #3d2e24 0%, #1d140e 70%, #0d0805 100%);
   box-shadow:
-    inset 0 1.5px 2px rgba(0, 0, 0, 0.9),
-    0 1px 0 rgba(255, 255, 255, 0.75);
+    inset 0 1.5px 2px rgba(0, 0, 0, 0.85),
+    0 0.8px 0 rgba(255, 252, 245, 0.78);
 }
 
-.die3d-shadow {
-  position: absolute;
-  bottom: -10px;
-  width: calc(var(--die-size) * 0.92);
-  height: 12px;
-  border-radius: 9999px;
-  background: rgba(0, 0, 0, 0.42);
-  filter: blur(4px);
-  animation-name: die-shadow-bounce;
-  animation-timing-function: ease-out;
-  animation-fill-mode: forwards;
+.die3d-pip-copper {
+  background: radial-gradient(circle at 35% 30%, #d47a3e 0%, #963b18 68%, #541d08 100%);
+  box-shadow:
+    inset 0 1.5px 2px rgba(42, 12, 2, 0.85),
+    0 0.8px 0 rgba(255, 250, 240, 0.8);
 }
 
-.die3d-bounce-a {
-  animation-name: die-toss-a;
-  animation-timing-function: cubic-bezier(0.25, 0.65, 0.35, 1);
-  animation-fill-mode: forwards;
-}
-
-.die3d-bounce-b {
-  animation-name: die-toss-b;
-  animation-timing-function: cubic-bezier(0.25, 0.65, 0.35, 1);
-  animation-fill-mode: forwards;
-}
-
-@keyframes die-toss-a {
-  0% { transform: translate3d(-44px, -54px, 0) scale(1.22); }
-  38% { transform: translate3d(-8px, 4px, 0) scale(0.95); }
-  58% { transform: translate3d(-3px, -22px, 0) scale(1.07); }
-  78% { transform: translate3d(0, 2px, 0) scale(0.98); }
-  90% { transform: translate3d(0, -6px, 0) scale(1.02); }
-  100% { transform: translate3d(0, 0, 0) scale(1); }
-}
-
-@keyframes die-toss-b {
-  0% { transform: translate3d(46px, -48px, 0) scale(1.24); }
-  42% { transform: translate3d(10px, 5px, 0) scale(0.94); }
-  62% { transform: translate3d(4px, -20px, 0) scale(1.06); }
-  82% { transform: translate3d(0, 2px, 0) scale(0.98); }
-  92% { transform: translate3d(0, -5px, 0) scale(1.02); }
-  100% { transform: translate3d(0, 0, 0) scale(1); }
-}
-
-@keyframes die-shadow-bounce {
-  0% { transform: scale(0.45); opacity: 0.2; }
-  38% { transform: scale(1.08); opacity: 0.55; }
-  58% { transform: scale(0.72); opacity: 0.32; }
-  78% { transform: scale(1.04); opacity: 0.52; }
-  100% { transform: scale(1); opacity: 0.48; }
-}
-
+/* ================= TACTILE MOTION & FEEDBACK KEYFRAMES ================= */
 @keyframes roll-badge-pop {
-  0% { opacity: 0; transform: scale(0.6) translateY(6px); }
-  55% { opacity: 1; transform: scale(1.08) translateY(0); }
-  100% { opacity: 1; transform: scale(1) translateY(0); }
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .animate-roll-badge {
-  animation: roll-badge-pop 0.28s ease-out forwards;
+  animation: roll-badge-pop 220ms var(--ease-tactile) forwards;
 }
 
-/* ================= PARABOLIC 3D TOKEN HOP & MOTION TRAIL ================= */
-@keyframes token-parabolic-hop {
-  0% { transform: translateY(0) scale(1) rotate(0deg); }
-  45% { transform: translateY(-20px) scale(1.22) rotate(-10deg); }
-  75% { transform: translateY(-8px) scale(1.08) rotate(5deg); }
-  100% { transform: translateY(0) scale(1) rotate(0deg); }
+/* Weighted metallic token arc with crisp landing settle */
+@keyframes token-weighted-hop {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+  12% {
+    transform: translate3d(0, 1px, 0) scale(1.06, 0.93);
+  }
+  48% {
+    transform: translate3d(0, -17px, 0) scale(1.14, 1.14);
+  }
+  84% {
+    transform: translate3d(0, 1.5px, 0) scale(1.07, 0.92);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
 }
 
 .animate-token-arc {
-  animation: token-parabolic-hop var(--hop-ms, 260ms) cubic-bezier(0.32, 0.08, 0.24, 1) forwards;
+  animation: token-weighted-hop var(--hop-ms, 230ms) cubic-bezier(0.3, 0.08, 0.25, 1) forwards;
 }
 
-@keyframes trail-swoosh {
-  0% { opacity: 0.9; stroke-dashoffset: 0; }
-  100% { opacity: 0; stroke-dashoffset: -120; }
+/* Subtle copper landing ring on active tile */
+@keyframes tile-copper-settle {
+  0% {
+    box-shadow: inset 0 0 0 2.5px rgba(184, 107, 53, 0.95);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1.5px rgba(184, 107, 53, 0.45);
+  }
 }
 
-.animate-trail-swoosh {
-  animation: trail-swoosh 0.42s ease-out forwards;
+.animate-tile-settle {
+  animation: tile-copper-settle 420ms var(--ease-tactile) forwards;
 }
 
-@keyframes tile-landing-pulse {
-  0% { box-shadow: inset 0 0 0 3px rgba(250, 204, 21, 0.95), 0 0 14px rgba(250, 204, 21, 0.8); }
-  100% { box-shadow: inset 0 0 0 2px rgba(250, 204, 21, 0.35), 0 0 0 rgba(250, 204, 21, 0); }
+/* Physical card flip reveal for Chance & Community Chest */
+@keyframes card-flip-in {
+  0% {
+    opacity: 0;
+    transform: perspective(900px) rotateY(-82deg) translateY(14px) scale(0.92);
+  }
+  65% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(5deg) translateY(-2px) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: perspective(900px) rotateY(0deg) translateY(0) scale(1);
+  }
 }
 
-.animate-tile-pulse {
-  animation: tile-landing-pulse 0.55s ease-out;
+.animate-card-flip {
+  animation: card-flip-in 380ms var(--ease-tactile) forwards;
 }
 
-@keyframes go-celebrate {
-  0% { opacity: 0; transform: translate(-50%, 8px) scale(0.7); }
-  20% { opacity: 1; transform: translate(-50%, -8px) scale(1.12); }
-  80% { opacity: 1; transform: translate(-50%, -20px) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, -34px) scale(0.95); }
+/* Subtle modal sheet rise */
+@keyframes sheet-rise {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-sheet-rise {
+  animation: sheet-rise 220ms var(--ease-tactile) forwards;
+}
+
+/* Miniature 3D house placement drop */
+@keyframes building-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-7px) scale(1.25);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(0.5px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-building-drop {
+  animation: building-drop 260ms var(--ease-tactile) forwards;
+}
+
+/* Quiet Pass GO salary slip */
+@keyframes go-salary-slip {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.92);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -6px) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translate(-50%, -14px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -22px) scale(0.96);
+  }
 }
 
 .animate-go-pop {
-  animation: go-celebrate 1.3s ease-out forwards;
+  animation: go-salary-slip 1.25s var(--ease-tactile) forwards;
 }
 
-@keyframes banner-pop {
-  0% { opacity: 0; transform: scaleY(0.4); }
-  18% { opacity: 1; transform: scaleY(1); }
-  82% { opacity: 1; transform: scaleY(1); }
-  100% { opacity: 0; transform: scaleY(0.85); }
+/* Floating Kwacha delta chips (directional up vs down) */
+@keyframes cash-float-up {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.92);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.04);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(-12px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-20px) scale(0.96);
+  }
 }
 
-.animate-turn-banner {
-  animation: banner-pop 1.25s ease-in-out forwards;
+@keyframes cash-float-down {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.92);
+  }
+  18% {
+    opacity: 1;
+    transform: translateY(2px) scale(1.04);
+  }
+  78% {
+    opacity: 1;
+    transform: translateY(10px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
 }
 
-@keyframes cash-float {
-  0% { opacity: 0; transform: translateY(8px) scale(0.85); }
-  20% { opacity: 1; transform: translateY(0) scale(1.08); }
-  80% { opacity: 1; transform: translateY(-10px) scale(1); }
-  100% { opacity: 0; transform: translateY(-22px) scale(0.95); }
+@keyframes cash-bump-up {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    transform: translateY(-3px) scale(1.08);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
 }
 
-.animate-cash-delta {
-  animation: cash-float 1.5s ease-out forwards;
+@keyframes cash-bump-down {
+  0% {
+    transform: translateY(0) scale(1);
+  }
+  30% {
+    transform: translateY(3px) scale(0.96);
+  }
+  100% {
+    transform: translateY(0) scale(1);
+  }
 }
 
+.animate-cash-delta-up {
+  animation: cash-float-up 1.65s var(--ease-tactile) forwards;
+}
+
+.animate-cash-delta-down {
+  animation: cash-float-down 1.65s var(--ease-tactile) forwards;
+}
+
+.animate-cash-bump-up {
+  animation: cash-bump-up 480ms var(--ease-tactile);
+}
+
+.animate-cash-bump-down {
+  animation: cash-bump-down 480ms var(--ease-tactile);
+}
+
+/* Subtle Mukwa Scrollbar */
 .thin-scroll::-webkit-scrollbar {
   width: 5px;
   height: 5px;
 }
 .thin-scroll::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.22);
+  background: rgba(184, 107, 53, 0.35);
   border-radius: 9999px;
 }
 .thin-scroll::-webkit-scrollbar-track {

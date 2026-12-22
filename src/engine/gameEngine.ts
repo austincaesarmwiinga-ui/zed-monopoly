@@ -24,6 +24,7 @@ import {
   Player,
   PlayerSetupConfig,
   PropertyState,
+  TabletopNotice,
   TradeOffer,
 } from '../types/game';
 
@@ -49,6 +50,16 @@ function withEvent(
   return {
     ...state,
     lastEvent: { type, seq: (state.lastEvent?.seq ?? 0) + 1 },
+  };
+}
+
+function withNotice(
+  state: GameState,
+  notice: Omit<TabletopNotice, 'seq'>,
+): GameState {
+  return {
+    ...state,
+    lastNotice: { ...notice, seq: (state.lastNotice?.seq ?? 0) + 1 },
   };
 }
 
@@ -298,6 +309,12 @@ function sendPlayerToJail(state: GameState, playerId: string, reason: string): G
     pendingSpaceId: null,
   };
   next = appendLog(next, reason, 'alert');
+  next = withNotice(next, {
+    kind: 'jail',
+    title: 'Sent to Jail',
+    subtitle: reason,
+    fromPlayerId: playerId,
+  });
   return withEvent(next, 'jail');
 }
 
@@ -350,7 +367,14 @@ function resolveLanding(
         `${player.name} landed on Free Parking and collected the ${formatKwacha(pot)} jackpot!`,
         'money',
       );
-      return withEvent(next, 'go');
+      next = withNotice(next, {
+        kind: 'earned',
+        title: 'Free Parking jackpot',
+        subtitle: `${player.name} collected the pot`,
+        amount: pot,
+        toPlayerId: playerId,
+      });
+      return withEvent(next, 'money_earned');
     }
     return appendLog({ ...state, phase: 'END_TURN' }, `${player.name} relaxes at Free Parking.`, 'info');
   }
@@ -365,8 +389,15 @@ function resolveLanding(
     next = chargePlayer(next, playerId, tax, null, space.name, true);
     if (next.phase !== 'DEBT') {
       next = { ...next, phase: 'END_TURN' };
+      next = withNotice(next, {
+        kind: 'paid',
+        title: space.name,
+        subtitle: `${player.name} paid tax`,
+        amount: tax,
+        fromPlayerId: playerId,
+      });
     }
-    return withEvent(next, 'rent');
+    return withEvent(next, 'money_paid');
   }
 
   if (space.type === 'chance') {
@@ -417,6 +448,14 @@ function resolveLanding(
   next = chargePlayer(next, playerId, rent, owner.id, `Rent for ${space.shortName}`);
   if (next.phase !== 'DEBT') {
     next = { ...next, phase: 'END_TURN' };
+    next = withNotice(next, {
+      kind: 'rent',
+      title: `Rent · ${space.shortName}`,
+      subtitle: `${player.name} paid ${owner.name}`,
+      amount: rent,
+      fromPlayerId: playerId,
+      toPlayerId: owner.id,
+    });
   }
   return withEvent(next, 'rent');
 }
@@ -510,6 +549,13 @@ export function rollDiceAndMove(state: GameState, forcedDice?: [number, number])
       `${player.name} ${newPos === 0 ? 'landed on' : 'passed'} GO and collected ${formatKwacha(cashBonus)}!`,
       'money',
     );
+    next = withNotice(next, {
+      kind: 'earned',
+      title: newPos === 0 ? 'Exact GO bonus' : 'GO salary',
+      subtitle: `${player.name} collected salary`,
+      amount: cashBonus,
+      toPlayerId: player.id,
+    });
     next = withEvent(next, 'go');
   }
 
@@ -530,7 +576,14 @@ export function payJailBail(state: GameState): GameState {
     next = { ...next, freeParkingPot: next.freeParkingPot + JAIL_BAIL };
   }
   next = appendLog(next, `${player.name} paid ${formatKwacha(JAIL_BAIL)} bail to leave Jail.`, 'money');
-  return withEvent(next, 'buy');
+  next = withNotice(next, {
+    kind: 'paid',
+    title: 'Jail bail paid',
+    subtitle: `${player.name} released from Jail`,
+    amount: JAIL_BAIL,
+    fromPlayerId: player.id,
+  });
+  return withEvent(next, 'money_paid');
 }
 
 export function useJailCard(state: GameState): GameState {
@@ -565,6 +618,13 @@ export function buyCurrentProperty(state: GameState): GameState {
     pendingSpaceId: null,
   };
   next = appendLog(next, `${player.name} bought ${space.name} for ${formatKwacha(price)}.`, 'money');
+  next = withNotice(next, {
+    kind: 'buy',
+    title: `Bought ${space.shortName}`,
+    subtitle: `${player.name} acquired title deed`,
+    amount: price,
+    fromPlayerId: player.id,
+  });
   return withEvent(next, 'buy');
 }
 
@@ -611,6 +671,13 @@ function finalizeAuction(state: GameState): GameState {
       `${winner.name} won the auction for ${space.name} at ${formatKwacha(auction.highestBid)}!`,
       'money',
     );
+    next = withNotice(next, {
+      kind: 'buy',
+      title: `Auction won · ${space.shortName}`,
+      subtitle: `${winner.name} took the deed`,
+      amount: auction.highestBid,
+      fromPlayerId: winner.id,
+    });
     return withEvent(next, 'buy');
   }
 
@@ -689,12 +756,28 @@ export function resolveActiveCard(state: GameState): GameState {
     case 'collect': {
       next = updatePlayer(next, player.id, { cash: player.cash + card.effect.amount });
       next = appendLog(next, `${player.name} collected ${formatKwacha(card.effect.amount)}.`, 'money');
-      return withEvent({ ...next, phase: 'END_TURN' }, 'go');
+      next = withNotice(next, {
+        kind: 'earned',
+        title: card.title,
+        subtitle: `${player.name} earned Kwacha`,
+        amount: card.effect.amount,
+        toPlayerId: player.id,
+      });
+      return withEvent({ ...next, phase: 'END_TURN' }, 'money_earned');
     }
     case 'pay': {
       next = chargePlayer(next, player.id, card.effect.amount, null, card.title, true);
-      if (next.phase !== 'DEBT') next = { ...next, phase: 'END_TURN' };
-      return withEvent(next, 'rent');
+      if (next.phase !== 'DEBT') {
+        next = { ...next, phase: 'END_TURN' };
+        next = withNotice(next, {
+          kind: 'paid',
+          title: card.title,
+          subtitle: `${player.name} paid fee`,
+          amount: card.effect.amount,
+          fromPlayerId: player.id,
+        });
+      }
+      return withEvent(next, 'money_paid');
     }
     case 'jail': {
       return sendPlayerToJail(next, player.id, `${player.name} was sent directly to Jail!`);
@@ -758,8 +841,17 @@ export function resolveActiveCard(state: GameState): GameState {
       }
       next = appendLog(next, `${player.name} owes ${formatKwacha(cost)} for property upgrades.`, 'money');
       next = chargePlayer(next, player.id, cost, null, card.title, true);
-      if (next.phase !== 'DEBT') next = { ...next, phase: 'END_TURN' };
-      return withEvent(next, 'rent');
+      if (next.phase !== 'DEBT') {
+        next = { ...next, phase: 'END_TURN' };
+        next = withNotice(next, {
+          kind: 'paid',
+          title: card.title,
+          subtitle: `${player.name} paid maintenance`,
+          amount: cost,
+          fromPlayerId: player.id,
+        });
+      }
+      return withEvent(next, 'money_paid');
     }
     case 'collect_from_each': {
       const others = next.players.filter((p) => !p.bankrupt && p.id !== player.id);
@@ -772,7 +864,14 @@ export function resolveActiveCard(state: GameState): GameState {
       const cur = getPlayerById(next, player.id)!;
       next = updatePlayer(next, player.id, { cash: cur.cash + collected });
       next = appendLog(next, `${player.name} collected ${formatKwacha(collected)} total from other players!`, 'money');
-      return withEvent({ ...next, phase: 'END_TURN' }, 'go');
+      next = withNotice(next, {
+        kind: 'earned',
+        title: card.title,
+        subtitle: `${player.name} collected from players`,
+        amount: collected,
+        toPlayerId: player.id,
+      });
+      return withEvent({ ...next, phase: 'END_TURN' }, 'money_earned');
     }
     case 'pay_each': {
       const others = next.players.filter((p) => !p.bankrupt && p.id !== player.id);
@@ -783,7 +882,14 @@ export function resolveActiveCard(state: GameState): GameState {
           next = updatePlayer(next, other.id, { cash: other.cash + card.effect.amount });
         }
         next = appendLog(next, `${player.name} paid ${formatKwacha(card.effect.amount)} to each player.`, 'money');
-        return withEvent({ ...next, phase: 'END_TURN' }, 'rent');
+        next = withNotice(next, {
+          kind: 'paid',
+          title: card.title,
+          subtitle: `${player.name} paid each player`,
+          amount: totalCost,
+          fromPlayerId: player.id,
+        });
+        return withEvent({ ...next, phase: 'END_TURN' }, 'money_paid');
       }
       return {
         ...next,
@@ -836,7 +942,14 @@ export function sellHouse(state: GameState, playerId: string, spaceId: number): 
     },
   };
   next = appendLog(next, `${player.name} sold a building on ${space.shortName} for ${formatKwacha(refund)}.`, 'money');
-  return withEvent(next, 'buy');
+  next = withNotice(next, {
+    kind: 'earned',
+    title: `Sold building · ${space.shortName}`,
+    subtitle: `${player.name} received refund`,
+    amount: refund,
+    toPlayerId: playerId,
+  });
+  return withEvent(next, 'money_earned');
 }
 
 export function mortgageProperty(state: GameState, playerId: string, spaceId: number): GameState {
@@ -853,7 +966,15 @@ export function mortgageProperty(state: GameState, playerId: string, spaceId: nu
       [spaceId]: { ...next.properties[spaceId], mortgaged: true },
     },
   };
-  return appendLog(next, `${player.name} mortgaged ${space.shortName} for ${formatKwacha(val)}.`, 'money');
+  next = appendLog(next, `${player.name} mortgaged ${space.shortName} for ${formatKwacha(val)}.`, 'money');
+  next = withNotice(next, {
+    kind: 'earned',
+    title: `Mortgaged ${space.shortName}`,
+    subtitle: `${player.name} drew bank cash`,
+    amount: val,
+    toPlayerId: playerId,
+  });
+  return withEvent(next, 'money_earned');
 }
 
 export function unmortgageProperty(state: GameState, playerId: string, spaceId: number): GameState {
@@ -870,7 +991,15 @@ export function unmortgageProperty(state: GameState, playerId: string, spaceId: 
       [spaceId]: { ...next.properties[spaceId], mortgaged: false },
     },
   };
-  return appendLog(next, `${player.name} unmortgaged ${space.shortName} for ${formatKwacha(cost)}.`, 'money');
+  next = appendLog(next, `${player.name} unmortgaged ${space.shortName} for ${formatKwacha(cost)}.`, 'money');
+  next = withNotice(next, {
+    kind: 'paid',
+    title: `Redeemed ${space.shortName}`,
+    subtitle: `${player.name} lifted mortgage`,
+    amount: cost,
+    fromPlayerId: playerId,
+  });
+  return withEvent(next, 'money_paid');
 }
 
 export function executeTrade(state: GameState, offer: TradeOffer): GameState {
@@ -909,7 +1038,14 @@ export function executeTrade(state: GameState, offer: TradeOffer): GameState {
   }
 
   next = { ...next, properties: nextProps, pendingTrade: null };
-  next = appendLog(next, `Trade completed between ${from.name} and ${to.name}!`, 'trade');
+  next = appendLog(next, `Trade completed between ${from.name} and ${to.name}.`, 'trade');
+  next = withNotice(next, {
+    kind: 'trade',
+    title: 'Trade completed',
+    subtitle: `${from.name} & ${to.name}`,
+    fromPlayerId: from.id,
+    toPlayerId: to.id,
+  });
   return withEvent(next, 'trade');
 }
 
@@ -929,7 +1065,15 @@ export function payPendingDebt(state: GameState): GameState {
 
   next = { ...next, pendingDebt: null, phase: 'END_TURN' };
   next = appendLog(next, `${debtor.name} settled their ${formatKwacha(amount)} debt (${reason}).`, 'money');
-  return withEvent(next, 'buy');
+  next = withNotice(next, {
+    kind: creditorId ? 'rent' : 'paid',
+    title: `Debt settled · ${reason}`,
+    subtitle: `${debtor.name} paid balance`,
+    amount,
+    fromPlayerId: debtorId,
+    toPlayerId: creditorId ?? undefined,
+  });
+  return withEvent(next, 'money_paid');
 }
 
 export function declareBankruptcy(state: GameState, playerId: string): GameState {
@@ -977,7 +1121,7 @@ export function declareBankruptcy(state: GameState, playerId: string): GameState
       phase: 'GAME_OVER',
       winnerId: survivors[0].id,
     };
-    next = appendLog(next, `🏆 ${survivors[0].name} wins Zambia Monopoly!`, 'money');
+    next = appendLog(next, `${survivors[0].name} wins Zambia Monopoly.`, 'money');
     return withEvent(next, 'win');
   }
 

@@ -1,10 +1,11 @@
 import React from 'react';
+import { ArrowRight } from 'lucide-react';
 import {
   COLOR_GROUP_META,
   ZAMBIA_BOARD,
   formatKwacha,
 } from '../data/zambiaBoard';
-import { BoardSpace, GameState, Player } from '../types/game';
+import { BoardSpace, GameState, Player, TabletopNotice } from '../types/game';
 import { Dice3D } from './Dice3D';
 import { TokenPiece } from './TokenPiece';
 
@@ -27,6 +28,8 @@ interface BoardProps {
   diceOverlay: ActiveDiceOverlay | null;
   movingToken: MovingTokenState | null;
   cameraFocusPos: number | null;
+  landingSpaceId: number | null;
+  activeNotice: TabletopNotice | null;
   passGoPopKey: number | null;
   speedMultiplier: number;
   onSelectSpace: (spaceId: number) => void;
@@ -59,170 +62,247 @@ function getSpaceCenterPercent(id: number): { x: number; y: number } {
   return { x: axisCenter(col), y: axisCenter(row) };
 }
 
-/* Crisp classic Monopoly-style vector icons */
-const PlaneIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
-    <path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z" />
+/**
+ * Generate crisp 1-letter initials (automatically falling back to 2 letters if two players share an initial).
+ */
+function buildPlayerInitials(players: Player[]): Record<string, string> {
+  const firstLetterCounts: Record<string, number> = {};
+  for (const p of players) {
+    const clean = p.name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const first = clean[0] || 'P';
+    firstLetterCounts[first] = (firstLetterCounts[first] ?? 0) + 1;
+  }
+
+  const result: Record<string, string> = {};
+  for (const p of players) {
+    const clean = p.name.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    const first = clean[0] || 'P';
+    if ((firstLetterCounts[first] ?? 0) > 1 && clean.length >= 2) {
+      result[p.id] = clean.slice(0, 2);
+    } else {
+      result[p.id] = first;
+    }
+  }
+  return result;
+}
+
+/* ================= ENGRAVED HERITAGE BOARD EMBLEMS (ZERO CLIPART) ================= */
+
+const EngravedPlane: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <path
+      d="M21 15.2v-1.4l-7.5-4.4V4.2a1.5 1.5 0 0 0-3 0v5.2L3 13.8v1.4l7.5-2.1v4.7L8.4 19.3V21l3.6-1 3.6 1v-1.7l-2.1-1.5v-4.7L21 15.2z"
+      fill="#2b2119"
+    />
   </svg>
 );
 
-const BulbIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <svg viewBox="0 0 24 24" className={className}>
+const EngravedPower: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <circle cx="12" cy="12" r="8.5" stroke="#9e5624" strokeWidth="1.3" strokeDasharray="2 1.5" />
     <path
-      d="M9 18h6M10 21h4M12 2a7 7 0 0 0-4 12.74V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.26A7 7 0 0 0 12 2z"
-      fill="#fde047"
-      stroke="#111"
-      strokeWidth="1.7"
-      strokeLinecap="round"
+      d="M13 4.5 7.5 13h4.2l-.7 6.5L16.5 11h-4.2l.7-6.5z"
+      fill="#b56128"
+      stroke="#2b2119"
+      strokeWidth="1.1"
       strokeLinejoin="round"
     />
   </svg>
 );
 
-const FaucetIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <svg viewBox="0 0 24 24" className={className}>
+const EngravedWater: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
     <path
-      d="M4 10h9a4 4 0 0 1 4 4v2h-3v-2a1 1 0 0 0-1-1H4v-3zm4-4h6M11 6v4"
-      fill="#e0f2fe"
-      stroke="#111"
-      strokeWidth="1.7"
-      strokeLinecap="round"
+      d="M12 3.5C12 3.5 6.5 10.2 6.5 14.3a5.5 5.5 0 0 0 11 0C17.5 10.2 12 3.5 12 3.5z"
+      fill="#4b7b8f"
+      fillOpacity="0.22"
+      stroke="#274e5e"
+      strokeWidth="1.5"
       strokeLinejoin="round"
     />
-    <path
-      d="M15.5 18.5c0 1.2-1 2-1.5 2s-1.5-.8-1.5-2c0-.9 1.5-2.5 1.5-2.5s1.5 1.6 1.5 2.5z"
-      fill="#38bdf8"
-      stroke="#111"
-      strokeWidth="1.2"
-    />
+    <path d="M9.6 14.8a2.5 2.5 0 0 0 2.4 2.3" stroke="#274e5e" strokeWidth="1.3" strokeLinecap="round" />
   </svg>
 );
 
-const ChestIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
-  <svg viewBox="0 0 24 24" className={className}>
-    <rect x="3" y="8" width="18" height="12" rx="2" fill="#38bdf8" stroke="#111" strokeWidth="1.7" />
-    <path d="M3 12h18" stroke="#111" strokeWidth="1.7" />
-    <path d="M5 8V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2" fill="#7dd3fc" stroke="#111" strokeWidth="1.7" />
-    <rect x="10" y="10.5" width="4" height="3.5" rx="0.5" fill="#facc15" stroke="#111" strokeWidth="1.4" />
+const EngravedChest: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+    <rect x="3.5" y="9" width="17" height="10" rx="1.5" stroke="#265466" strokeWidth="1.5" fill="#265466" fillOpacity="0.12" />
+    <path d="M4.5 9V7.5A2.5 2.5 0 0 1 7 5h10a2.5 2.5 0 0 1 2.5 2.5V9" stroke="#265466" strokeWidth="1.5" />
+    <path d="M3.5 13h17" stroke="#265466" strokeWidth="1.3" />
+    <rect x="10.2" y="11.2" width="3.6" height="3.6" rx="0.6" fill="#b56128" stroke="#2b2119" strokeWidth="1" />
   </svg>
 );
 
-const ChanceQuestionIcon: React.FC<{ color: string; className?: string }> = ({
+const EngravedChance: React.FC<{ color: string; className?: string }> = ({
   color,
   className = 'w-4 h-4',
 }) => (
-  <svg viewBox="0 0 24 24" className={className}>
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <polygon
+      points="12,2.2 21.8,12 12,21.8 2.2,12"
+      fill="none"
+      stroke={color}
+      strokeWidth="1.15"
+      strokeOpacity="0.55"
+    />
     <text
       x="12"
-      y="19"
+      y="16.5"
       textAnchor="middle"
-      fontSize="21"
-      fontWeight="900"
-      fontFamily="Georgia, serif"
+      fontSize="14.5"
+      fontWeight="700"
+      fontFamily="Fraunces, Georgia, serif"
       fill={color}
-      stroke="#111"
-      strokeWidth="1"
     >
       ?
     </text>
   </svg>
 );
 
-const TaxIcon: React.FC<{ luxury?: boolean; className?: string }> = ({
+const EngravedTax: React.FC<{ luxury?: boolean; className?: string }> = ({
   luxury = false,
   className = 'w-4 h-4',
 }) =>
   luxury ? (
-    <svg viewBox="0 0 24 24" className={className}>
-      <circle cx="12" cy="14" r="6" fill="none" stroke="#ca8a04" strokeWidth="2.5" />
-      <polygon points="12,3 16,7 12,10 8,7" fill="#38bdf8" stroke="#111" strokeWidth="1.4" />
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <polygon points="12,3.5 19.5,10 12,20.5 4.5,10" fill="#b56128" fillOpacity="0.2" stroke="#6e3a16" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M4.5 10h15M12 3.5 9 10l3 10.5 3-10.5-3-6.5z" stroke="#6e3a16" strokeWidth="1.1" />
     </svg>
   ) : (
-    <svg viewBox="0 0 24 24" className={className}>
-      <polygon points="12,4 20,12 12,20 4,12" fill="#111" />
-      <polygon points="12,8 16,12 12,16 8,12" fill="#d5e8d4" />
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <path d="M12 4v15M6.5 8h11M8.5 19h7" stroke="#2b2119" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M6.5 8 4.2 13h4.6L6.5 8zm11 0-2.3 5h4.6L17.5 8z" stroke="#2b2119" strokeWidth="1.2" strokeLinejoin="round" fill="#b56128" fillOpacity="0.2" />
     </svg>
   );
 
-function renderSpaceIcon(space: BoardSpace, iconClass = 'w-3 h-3 sm:w-4.5 sm:h-4.5') {
+function renderSpaceIcon(space: BoardSpace, iconClass = 'w-3 h-3 sm:w-4 sm:h-4') {
   switch (space.type) {
     case 'airport':
-      return <PlaneIcon className={`${iconClass} text-neutral-900 shrink-0`} />;
+      return <EngravedPlane className={`${iconClass} shrink-0`} />;
     case 'utility':
       return space.id === 12 ? (
-        <BulbIcon className={`${iconClass} shrink-0`} />
+        <EngravedPower className={`${iconClass} shrink-0`} />
       ) : (
-        <FaucetIcon className={`${iconClass} shrink-0`} />
+        <EngravedWater className={`${iconClass} shrink-0`} />
       );
     case 'chest':
-      return <ChestIcon className={`${iconClass} shrink-0`} />;
+      return <EngravedChest className={`${iconClass} shrink-0`} />;
     case 'chance': {
-      const qColor = space.id === 7 ? '#e11d74' : space.id === 22 ? '#2563eb' : '#f97316';
-      return <ChanceQuestionIcon color={qColor} className={`${iconClass} shrink-0`} />;
+      const qColor = space.id === 7 ? '#a8345d' : space.id === 22 ? '#23528c' : '#b55c1c';
+      return <EngravedChance color={qColor} className={`${iconClass} shrink-0`} />;
     }
     case 'tax':
-      return <TaxIcon luxury={space.id === 38} className={`${iconClass} shrink-0`} />;
+      return <EngravedTax luxury={space.id === 38} className={`${iconClass} shrink-0`} />;
     default:
       return null;
   }
 }
 
-const OwnerPennant: React.FC<{ side: TileSide; color: string; ownerName: string }> = ({
-  side,
-  color,
-  ownerName,
-}) => {
-  if (side === 'left') {
-    return (
-      <span
-        title={`Owned by ${ownerName}`}
-        className="absolute -left-2.5 top-1/2 -translate-y-1/2 w-2.5 h-[62%] pointer-events-none z-20 shadow-xs"
-        style={{
-          backgroundColor: color,
-          clipPath: 'polygon(100% 0, 0 20%, 35% 50%, 0 80%, 100% 100%)',
-        }}
-      />
-    );
-  }
-  if (side === 'right') {
-    return (
-      <span
-        title={`Owned by ${ownerName}`}
-        className="absolute -right-2.5 top-1/2 -translate-y-1/2 w-2.5 h-[62%] pointer-events-none z-20 shadow-xs"
-        style={{
-          backgroundColor: color,
-          clipPath: 'polygon(0 0, 100% 20%, 65% 50%, 100% 80%, 0 100%)',
-        }}
-      />
-    );
-  }
-  if (side === 'top') {
-    return (
-      <span
-        title={`Owned by ${ownerName}`}
-        className="absolute -top-2.5 left-1/2 -translate-x-1/2 h-2.5 w-[62%] pointer-events-none z-20 shadow-xs"
-        style={{
-          backgroundColor: color,
-          clipPath: 'polygon(0 100%, 20% 0, 50% 35%, 80% 0, 100% 100%)',
-        }}
-      />
-    );
-  }
+/* ================= 3D MINIATURE WOODEN HOUSES & HOTELS ================= */
+const MiniatureHouse: React.FC = () => (
+  <svg viewBox="0 0 12 12" className="w-[7px] h-[7px] sm:w-[9px] sm:h-[9px] drop-shadow-[0_1px_1px_rgba(0,0,0,0.5)] animate-building-drop">
+    <polygon points="6,1.2 11,5.2 6,6.8 1,5.2" fill="#2d9e64" />
+    <polygon points="1,5.2 6,6.8 6,11 1,9.5" fill="#1b6b42" />
+    <polygon points="11,5.2 6,6.8 6,11 11,9.5" fill="#134d2f" />
+    <line x1="6" y1="1.2" x2="6" y2="6.8" stroke="#6ee7a8" strokeWidth="0.6" opacity="0.65" />
+  </svg>
+);
+
+const MiniatureHotel: React.FC = () => (
+  <svg viewBox="0 0 18 12" className="w-[11px] h-[8px] sm:w-[14px] sm:h-[10px] drop-shadow-[0_1.2px_1.5px_rgba(0,0,0,0.55)] animate-building-drop">
+    <polygon points="3.5,1.5 14.5,1.5 17,5 1,5" fill="#d9423a" />
+    <line x1="4" y1="1.8" x2="14" y2="1.8" stroke="#f5d08a" strokeWidth="0.8" />
+    <rect x="1.5" y="5" width="9.5" height="6" fill="#a82620" />
+    <rect x="11" y="5" width="5.5" height="6" fill="#751814" />
+    <rect x="3.2" y="6.8" width="1.6" height="2" fill="#f7e3b5" opacity="0.8" />
+    <rect x="6.2" y="6.8" width="1.6" height="2" fill="#f7e3b5" opacity="0.8" />
+    <rect x="12.8" y="6.8" width="1.6" height="2" fill="#f7e3b5" opacity="0.55" />
+  </svg>
+);
+
+/* ================= OUTER-BLEED NOTCHED OWNERSHIP PENNANT WITH INITIAL ================= */
+const OwnerOuterFlag: React.FC<{
+  side: TileSide;
+  color: string;
+  textColor: string;
+  initial: string;
+  ownerName: string;
+}> = ({ side, color, textColor, initial, ownerName }) => {
+  const isTwoChar = initial.length > 1;
+  const textSize = isTwoChar ? 'text-[5.5px] sm:text-[7px]' : 'text-[6.5px] sm:text-[8.5px]';
+  const isDarkFlag = color.toLowerCase() === '#18181b';
+  const edgeHighlight = isDarkFlag
+    ? 'drop-shadow-[0_0_1px_rgba(245,239,230,0.55)] drop-shadow-[0_2px_3px_rgba(0,0,0,0.7)]'
+    : 'drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)]';
+
   if (side === 'bottom') {
     return (
       <span
         title={`Owned by ${ownerName}`}
-        className="absolute -bottom-2.5 left-1/2 -translate-x-1/2 h-2.5 w-[62%] pointer-events-none z-20 shadow-xs"
+        className={`absolute -bottom-[17px] sm:-bottom-[23px] left-1/2 -translate-x-1/2 w-[74%] h-[17px] sm:h-[23px] pointer-events-none z-25 flex items-center justify-center pb-[2px] ${edgeHighlight}`}
         style={{
           backgroundColor: color,
-          clipPath: 'polygon(0 0, 20% 100%, 50% 65%, 80% 100%, 100% 0)',
+          color: textColor,
+          clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%)',
         }}
-      />
+      >
+        <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+      </span>
     );
   }
+
+  if (side === 'top') {
+    return (
+      <span
+        title={`Owned by ${ownerName}`}
+        className={`absolute -top-[17px] sm:-top-[23px] left-1/2 -translate-x-1/2 w-[74%] h-[17px] sm:h-[23px] pointer-events-none z-25 flex items-center justify-center pt-[2px] ${edgeHighlight}`}
+        style={{
+          backgroundColor: color,
+          color: textColor,
+          clipPath: 'polygon(0 0, 50% 22%, 100% 0, 100% 100%, 0 100%)',
+        }}
+      >
+        <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+      </span>
+    );
+  }
+
+  if (side === 'left') {
+    return (
+      <span
+        title={`Owned by ${ownerName}`}
+        className={`absolute -left-[17px] sm:-left-[23px] top-1/2 -translate-y-1/2 h-[74%] w-[17px] sm:w-[23px] pointer-events-none z-25 flex items-center justify-center pl-[2px] ${edgeHighlight}`}
+        style={{
+          backgroundColor: color,
+          color: textColor,
+          clipPath: 'polygon(0 0, 100% 0, 100% 100%, 0 100%, 22% 50%)',
+        }}
+      >
+        <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+      </span>
+    );
+  }
+
+  if (side === 'right') {
+    return (
+      <span
+        title={`Owned by ${ownerName}`}
+        className={`absolute -right-[17px] sm:-right-[23px] top-1/2 -translate-y-1/2 h-[74%] w-[17px] sm:w-[23px] pointer-events-none z-25 flex items-center justify-center pr-[2px] ${edgeHighlight}`}
+        style={{
+          backgroundColor: color,
+          color: textColor,
+          clipPath: 'polygon(0 0, 100% 0, 78% 50%, 100% 100%, 0 100%)',
+        }}
+      >
+        <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+      </span>
+    );
+  }
+
   return null;
 };
 
+/* ================= ENGRAVED CORNER TILES ================= */
 const CornerTile: React.FC<{
   space: BoardSpace;
   highlighted: boolean;
@@ -234,90 +314,80 @@ const CornerTile: React.FC<{
       type="button"
       onClick={onClick}
       style={style}
-      className={`relative w-full h-full min-w-0 min-h-0 bg-[#d5e8d4] hover:bg-[#e3f2e2] transition-colors overflow-hidden cursor-pointer select-none ${
-        highlighted ? 'animate-tile-pulse bg-[#edf7dc]' : ''
+      className={`relative w-full h-full min-w-0 min-h-0 linen-tile hover:brightness-[1.03] transition-[filter,box-shadow] duration-150 overflow-hidden cursor-pointer select-none ${
+        highlighted ? 'animate-tile-settle' : ''
       }`}
       title={space.name}
     >
       {space.id === 0 && (
-        <div className="w-full h-full flex flex-col items-center justify-between p-1 overflow-hidden">
+        <div className="w-full h-full flex flex-col items-center justify-between p-1 sm:p-1.5 overflow-hidden">
           <div className="flex flex-col items-center justify-center flex-1">
-            <span className="text-[4.8px] sm:text-[6.2px] font-extrabold uppercase tracking-tight leading-tight text-neutral-900 text-center">
+            <span className="text-[4.2px] sm:text-[5.6px] font-semibold leading-[1.35] text-[#4c3b2c] text-center">
               Collect K2,000
               <br />
-              Salary as you pass
+              as you pass
             </span>
-            <span className="text-xs sm:text-lg font-black tracking-tight text-neutral-900 leading-none mt-0.5">
+            <span className="font-display text-xs sm:text-xl font-bold tracking-tight text-[#9e2b25] leading-none mt-0.5">
               GO
             </span>
           </div>
-          <svg viewBox="0 0 60 12" className="w-[78%] h-2 sm:h-2.5 shrink-0">
-            <polygon
-              points="2,6 15,1 15,4.2 58,4.2 58,7.8 15,7.8 15,11"
-              fill="#dc2626"
-              stroke="#111"
-              strokeWidth="1.5"
-            />
+          <svg viewBox="0 0 60 10" className="w-[74%] h-1.5 sm:h-2 shrink-0" aria-hidden="true">
+            <path d="M11 5h47" stroke="#9e2b25" strokeWidth="2.2" strokeLinecap="round" />
+            <polygon points="2,5 12,1.2 12,8.8" fill="#9e2b25" />
           </svg>
         </div>
       )}
 
       {space.id === 10 && (
         <div className="w-full h-full relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-[68%] h-[68%] bg-[#f97316] border-b-[1.5px] border-l-[1.5px] border-neutral-900 flex flex-col items-center justify-center p-0.5">
-            <div className="w-[72%] h-[72%] bg-white border-[1.5px] border-neutral-900 rotate-45 flex flex-col items-center justify-center overflow-hidden relative">
+          <div className="absolute top-0 right-0 w-[68%] h-[68%] bg-[#c26628]/88 border-b border-l border-[#3a2b20] flex flex-col items-center justify-center p-0.5">
+            <div className="w-[72%] h-[72%] bg-[#f4ede0] border border-[#3a2b20] rotate-45 flex flex-col items-center justify-center overflow-hidden relative">
               <div className="absolute inset-0 flex justify-evenly pointer-events-none">
-                <span className="w-[1.5px] h-full bg-neutral-900" />
-                <span className="w-[1.5px] h-full bg-neutral-900" />
-                <span className="w-[1.5px] h-full bg-neutral-900" />
+                <span className="w-[1px] h-full bg-[#3a2b20]/80" />
+                <span className="w-[1px] h-full bg-[#3a2b20]/80" />
+                <span className="w-[1px] h-full bg-[#3a2b20]/80" />
               </div>
-              <span className="relative z-10 bg-white/95 px-0.5 text-[5px] sm:text-[7px] font-black text-neutral-900 -rotate-45">
-                JAIL
+              <span className="relative z-10 bg-[#f4ede0]/95 px-0.5 font-display text-[5.2px] sm:text-[7px] font-bold text-[#2b1f16] -rotate-45">
+                Jail
               </span>
             </div>
           </div>
-          <span className="absolute left-0.5 sm:left-1 top-2 text-[5px] sm:text-[7px] font-black tracking-wider text-neutral-900 tile-vertical-left">
-            JUST
+          <span className="absolute left-0.5 sm:left-1 top-2 text-[4.8px] sm:text-[6.5px] font-semibold tracking-wide text-[#4c3b2c] tile-vertical-left">
+            Just
           </span>
-          <span className="absolute bottom-0.5 sm:bottom-1 left-0 right-0 text-center text-[5px] sm:text-[7px] font-black tracking-wider text-neutral-900">
-            VISITING
+          <span className="absolute bottom-0.5 sm:bottom-1 left-0 right-0 text-center text-[4.8px] sm:text-[6.5px] font-semibold tracking-wide text-[#4c3b2c]">
+            Visiting
           </span>
         </div>
       )}
 
       {space.id === 20 && (
-        <div className="w-full h-full flex flex-col items-center justify-center p-0.5 overflow-hidden">
-          <span className="text-[5.5px] sm:text-[7.5px] font-black uppercase tracking-tight text-neutral-900 leading-none">
-            FREE
+        <div className="w-full h-full flex flex-col items-center justify-center p-1 overflow-hidden">
+          <span className="text-[4.8px] sm:text-[6.8px] font-semibold text-[#4c3b2c] leading-none">
+            Free
           </span>
-          <svg viewBox="0 0 36 22" className="w-5 h-3.5 sm:w-8 sm:h-5 my-0.5 shrink-0">
-            <rect x="4" y="9" width="28" height="8" rx="3" fill="#dc2626" stroke="#111" strokeWidth="1.6" />
-            <path d="M9 9l3-5h12l3 5" fill="#ef4444" stroke="#111" strokeWidth="1.6" />
-            <circle cx="10" cy="18" r="2.8" fill="#111" />
-            <circle cx="26" cy="18" r="2.8" fill="#111" />
+          <svg viewBox="0 0 28 28" fill="none" className="w-4.5 h-4.5 sm:w-7 sm:h-7 my-0.5 shrink-0" aria-hidden="true">
+            <circle cx="14" cy="14" r="9.5" stroke="#9e2b25" strokeWidth="1.5" />
+            <circle cx="14" cy="14" r="2.2" fill="#9e2b25" />
+            <path d="M14 4.5v5.5M6.2 18.5l5.4-3.2M21.8 18.5l-5.4-3.2" stroke="#9e2b25" strokeWidth="1.4" strokeLinecap="round" />
           </svg>
-          <span className="text-[5.5px] sm:text-[7.5px] font-black uppercase tracking-tight text-neutral-900 leading-none">
-            PARKING
+          <span className="text-[4.8px] sm:text-[6.8px] font-semibold text-[#4c3b2c] leading-none">
+            Parking
           </span>
         </div>
       )}
 
       {space.id === 30 && (
-        <div className="w-full h-full flex flex-col items-center justify-center p-0.5 overflow-hidden">
-          <span className="text-[5.5px] sm:text-[7.5px] font-black uppercase tracking-tight text-neutral-900 leading-none">
-            GO TO
+        <div className="w-full h-full flex flex-col items-center justify-center p-1 overflow-hidden">
+          <span className="text-[4.8px] sm:text-[6.8px] font-semibold text-[#4c3b2c] leading-none">
+            Go to
           </span>
-          <svg viewBox="0 0 28 28" className="w-4.5 h-4.5 sm:w-7 sm:h-7 my-0.5 shrink-0">
-            <circle cx="14" cy="14" r="11" fill="#2563eb" stroke="#111" strokeWidth="1.7" />
-            <polygon
-              points="14,6 16.2,11 21.5,11.5 17.5,15 18.8,20.2 14,17.4 9.2,20.2 10.5,15 6.5,11.5 11.8,11"
-              fill="#facc15"
-              stroke="#111"
-              strokeWidth="1.1"
-            />
+          <svg viewBox="0 0 28 28" fill="none" className="w-4.5 h-4.5 sm:w-7 sm:h-7 my-0.5 shrink-0" aria-hidden="true">
+            <path d="M14 3.8 21.5 7v6.3c0 4.6-3.1 8.4-7.5 10.4-4.4-2-7.5-5.8-7.5-10.4V7L14 3.8z" fill="#234170" fillOpacity="0.14" stroke="#234170" strokeWidth="1.5" strokeLinejoin="round" />
+            <path d="M10.5 11.5h7M10.5 14.5h7M14 9v8" stroke="#234170" strokeWidth="1.3" strokeLinecap="round" />
           </svg>
-          <span className="text-[5.5px] sm:text-[7.5px] font-black uppercase tracking-tight text-neutral-900 leading-none">
-            JAIL
+          <span className="text-[4.8px] sm:text-[6.8px] font-semibold text-[#4c3b2c] leading-none">
+            Jail
           </span>
         </div>
       )}
@@ -325,14 +395,14 @@ const CornerTile: React.FC<{
   );
 };
 
-// Clean micro-offsets so 2..6 sculpted figurines stand neatly beside each other on the same space
+// Micro-offsets so 2..6 figurines share a tile cleanly
 const CLUSTER_OFFSETS: Array<{ dx: number; dy: number }> = [
   { dx: 0, dy: 0 },
-  { dx: -1.9, dy: 1.4 },
-  { dx: 1.9, dy: 1.4 },
-  { dx: -1.9, dy: -1.6 },
-  { dx: 1.9, dy: -1.6 },
-  { dx: 0, dy: 2.3 },
+  { dx: -1.8, dy: 1.3 },
+  { dx: 1.8, dy: 1.3 },
+  { dx: -1.8, dy: -1.4 },
+  { dx: 1.8, dy: -1.4 },
+  { dx: 0, dy: 2.1 },
 ];
 
 export const Board: React.FC<BoardProps> = ({
@@ -340,34 +410,41 @@ export const Board: React.FC<BoardProps> = ({
   diceOverlay,
   movingToken,
   cameraFocusPos,
+  landingSpaceId,
+  activeNotice,
   passGoPopKey,
   speedMultiplier,
   onSelectSpace,
 }) => {
   const currentPlayer = state.players[state.currentPlayerIndex];
-  const activeDisplayPos = movingToken ? movingToken.displayPos : currentPlayer.position;
+  const activeDisplayPos = movingToken
+    ? movingToken.displayPos
+    : landingSpaceId ?? currentPlayer.position;
 
-  // Dynamic GPU-only Camera Zoom & Pan (fixed transform-origin avoids layout lag!)
+  const initialsByPlayer = buildPlayerInitials(state.players);
+
+  // Native-Resolution Crisp Zoom & 6° Tilt:
+  // Board renders at 122% native layout resolution and rests at scale(0.8197).
+  // When zooming in on a moving token, it scales to true 1.0x (1:1 native pixels)
+  // so text, borders, and emblems stay razor-sharp with ZERO GPU upscaling blur!
   let cameraStyle: React.CSSProperties = {
-    transform: 'perspective(1100px) rotateX(0deg) scale(1) translate3d(0%, 0%, 0)',
+    transform: 'perspective(1200px) rotateX(0deg) scale(0.8197) translate3d(0%, 0%, 0)',
     transformOrigin: '50% 50%',
-    transition: `transform ${Math.round(450 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-    willChange: 'transform',
+    transition: `transform ${Math.round(500 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
   };
 
   if (cameraFocusPos !== null) {
     const pt = getSpaceCenterPercent(cameraFocusPos);
-    const panX = Math.max(-15, Math.min(15, (50 - pt.x) * 0.38));
-    const panY = Math.max(-15, Math.min(15, (50 - pt.y) * 0.38));
+    const panX = Math.max(-11, Math.min(11, (50 - pt.x) * 0.3));
+    const panY = Math.max(-11, Math.min(11, (50 - pt.y) * 0.3));
     cameraStyle = {
-      transform: `perspective(1100px) rotateX(9deg) scale(1.32) translate3d(${panX}%, ${panY}%, 0)`,
+      transform: `perspective(1200px) rotateX(6deg) scale(1) translate3d(${panX.toFixed(2)}%, ${panY.toFixed(2)}%, 0)`,
       transformOrigin: '50% 50%',
-      transition: `transform ${Math.round(320 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-      willChange: 'transform',
+      transition: `transform ${Math.round(420 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
     };
   }
 
-  // Group non-bankrupt players by their visual position so shared tiles cluster neatly
+  // Group non-bankrupt players by visual position
   const visualPositions: Record<string, number> = {};
   const occupantsByPos: Record<number, Player[]> = {};
   for (const p of state.players) {
@@ -378,76 +455,173 @@ export const Board: React.FC<BoardProps> = ({
     occupantsByPos[pos].push(p);
   }
 
-  // Swooshing curved motion trail between previous tile & current hopping tile
-  const trailCoords =
-    movingToken && movingToken.fromPos !== movingToken.displayPos
-      ? (() => {
-          const from = getSpaceCenterPercent(movingToken.fromPos);
-          const to = getSpaceCenterPercent(movingToken.displayPos);
-          const mx = (from.x + to.x) / 2;
-          const my = (from.y + to.y) / 2 - 4.5; // Arc upward for 3D jump trail
-          return { from, to, mx, my };
-        })()
-      : null;
+  const noticeFrom = activeNotice?.fromPlayerId
+    ? state.players.find((p) => p.id === activeNotice.fromPlayerId)
+    : null;
+  const noticeTo = activeNotice?.toPlayerId
+    ? state.players.find((p) => p.id === activeNotice.toPlayerId)
+    : null;
 
   return (
-    <div className="w-full h-full aspect-square relative select-none" style={cameraStyle}>
-      <div className="monopoly-board w-full h-full relative">
-        {/* Classic Mint-Green Center */}
+    <div className="w-full h-full aspect-square relative flex items-center justify-center overflow-visible">
+      <div
+        className="w-[122%] h-[122%] shrink-0 aspect-square relative select-none board-wood-frame overflow-visible"
+        style={cameraStyle}
+      >
+      <div className="monopoly-board w-full h-full relative overflow-visible">
+        {/* ================= WARM COTTON-LINEN BOARD CENTER ================= */}
         <div
           style={{ gridColumn: '2 / 11', gridRow: '2 / 11' }}
-          className="bg-[#cde6d0] relative overflow-hidden flex items-center justify-center"
+          className="linen-center relative overflow-hidden flex items-center justify-center"
         >
-          {/* Top-left Community Chest card slot */}
-          <div className="absolute top-[10%] left-[9%] -rotate-45 w-[26%] aspect-[1.45/1] border-2 border-dashed border-neutral-800/75 bg-[#53b7e8]/25 p-1 flex flex-col items-center justify-center rounded-sm">
-            <div className="w-full h-full bg-[#38a3d8] border-[1.5px] border-white/90 flex flex-col items-center justify-center p-0.5 shadow-xs">
-              <ChestIcon className="w-3.5 h-3.5 sm:w-6 sm:h-6" />
-              <span className="text-[4.5px] sm:text-[7px] font-black uppercase tracking-wider text-white mt-0.5 text-center leading-none">
-                Community Chest
-              </span>
-            </div>
-          </div>
+          {/* Recessed inner hairline copper frame */}
+          <div className="absolute inset-2 sm:inset-3 border border-[#8c6b48]/30 pointer-events-none" />
+          <div className="absolute inset-3 sm:inset-4 border border-[#8c6b48]/15 pointer-events-none" />
 
-          {/* Bottom-right Chance card slot */}
-          <div className="absolute bottom-[10%] right-[9%] -rotate-45 w-[26%] aspect-[1.45/1] border-2 border-dashed border-neutral-800/75 bg-[#f97316]/25 p-1 flex flex-col items-center justify-center rounded-sm">
-            <div className="w-full h-full bg-[#f58220] border-[1.5px] border-white/90 flex flex-col items-center justify-center p-0.5 shadow-xs">
-              <ChanceQuestionIcon color="#ffffff" className="w-4 h-4 sm:w-7 sm:h-7" />
-              <span className="text-[5px] sm:text-[7.5px] font-black uppercase tracking-wider text-white leading-none">
-                Chance
-              </span>
-            </div>
-          </div>
+          {/* Subtle engraved compass watermark in center */}
+          <svg
+            viewBox="0 0 200 200"
+            className="absolute w-[62%] h-[62%] opacity-[0.065] pointer-events-none"
+            aria-hidden="true"
+          >
+            <circle cx="100" cy="100" r="88" fill="none" stroke="#3a2819" strokeWidth="1" />
+            <circle cx="100" cy="100" r="74" fill="none" stroke="#3a2819" strokeWidth="0.7" strokeDasharray="3 3" />
+            <path d="M100 12v176M12 100h176M38 38l124 124M162 38 38 162" stroke="#3a2819" strokeWidth="0.6" />
+          </svg>
 
-          {/* Classic Diagonal Red MONOPOLY Ribbon */}
-          <div className="-rotate-45 flex flex-col items-center z-10 pointer-events-none">
-            <span className="text-[4.5px] sm:text-[7.5px] font-bold tracking-wider text-neutral-900 mb-0.5">
-              ◆ Fast-Dealing Property Trading Game ◆
-            </span>
-            <div className="bg-[#d62828] border-[2px] border-neutral-900 px-3 py-0.5 sm:px-6 sm:py-1.5 shadow-[3px_3px_0px_rgba(0,0,0,0.28)]">
-              <div className="border border-white/75 px-1.5 py-0.5 sm:px-2.5 sm:py-0.5 text-center">
-                <span className="block text-[5px] sm:text-[7.5px] font-black tracking-[0.28em] text-amber-200 uppercase leading-none mb-0.5">
-                  ZAMBIA EDITION
+          {/* Top-left stacked Community Chest card deck */}
+          <div className="absolute top-[10%] left-[9%] -rotate-45 w-[25%] aspect-[1.48/1] pointer-events-none">
+            <div className="w-full h-full rounded-[3px] bg-[#245163] border border-[#183845] shadow-[2px_2px_0_#d1c6b2,3.5px_3.5px_0_#9b8e78,5px_6px_10px_rgba(30,20,10,0.22)] p-1 flex items-center justify-center">
+              <div className="w-full h-full border border-[#c8d9df]/45 rounded-[2px] flex flex-col items-center justify-center px-1">
+                <EngravedChest className="w-3 h-3 sm:w-5 sm:h-5 opacity-90 [&_rect]:stroke-[#e6f1f5] [&_path]:stroke-[#e6f1f5]" />
+                <span className="text-[4.2px] sm:text-[6.5px] font-semibold tracking-wide text-[#e8f2f5] mt-0.5 text-center leading-tight">
+                  Community Chest
                 </span>
-                <span className="block text-xs sm:text-xl font-black tracking-[0.12em] text-white uppercase leading-none drop-shadow-[1px_2px_0px_rgba(0,0,0,0.45)]">
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom-right stacked Chance card deck */}
+          <div className="absolute bottom-[10%] right-[9%] -rotate-45 w-[25%] aspect-[1.48/1] pointer-events-none">
+            <div className="w-full h-full rounded-[3px] bg-[#b55c24] border border-[#783912] shadow-[2px_2px_0_#d1c6b2,3.5px_3.5px_0_#9b8e78,5px_6px_10px_rgba(30,20,10,0.22)] p-1 flex items-center justify-center">
+              <div className="w-full h-full border border-[#fae2cc]/45 rounded-[2px] flex flex-col items-center justify-center px-1">
+                <span className="font-display text-xs sm:text-lg font-bold text-[#fdf3e7] leading-none">?</span>
+                <span className="text-[4.5px] sm:text-[6.8px] font-semibold tracking-wide text-[#fdf3e7] mt-0.5 leading-none">
+                  Chance
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Center Embossed Heritage Plaque */}
+          <div
+            className={`-rotate-45 flex flex-col items-center z-10 pointer-events-none transition-opacity duration-200 scale-[0.86] sm:scale-100 ${
+              diceOverlay || activeNotice ? 'opacity-20' : 'opacity-100'
+            }`}
+          >
+            <span className="text-[4.5px] sm:text-[7px] font-medium tracking-[0.16em] text-[#5e4733] mb-1">
+              Ten Provinces · Kwacha Edition
+            </span>
+            <div className="bg-[#942622] border border-[#4a1210] px-3.5 py-1 sm:px-6 sm:py-1.5 shadow-[0_4px_12px_rgba(35,18,10,0.28)] rounded-[2px]">
+              <div className="border border-[#e6be8a]/55 px-2 py-0.5 sm:px-3 sm:py-0.5 text-center">
+                <span className="block text-[4.8px] sm:text-[7px] font-semibold tracking-[0.26em] text-[#f2cfa0] leading-none mb-0.5">
+                  ZAMBIA
+                </span>
+                <span className="font-display block text-xs sm:text-[22px] font-bold tracking-[0.09em] text-[#faf4ea] leading-none">
                   MONOPOLY
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Free Parking Pot pill (bottom-left of center) */}
+          {/* Free Parking Pot plaque (bottom-left of center) */}
           {state.rules.freeParkingJackpot && (
-            <div className="absolute bottom-1.5 left-1.5 sm:bottom-2.5 sm:left-2.5 bg-white/90 border border-neutral-900 rounded px-1.5 py-0.5 sm:px-2 sm:py-1 text-center shadow-xs z-20">
-              <p className="text-[5.5px] sm:text-[7.5px] font-bold uppercase text-neutral-500 leading-none">
-                Parking Pot
+            <div className="absolute bottom-2 left-2 sm:bottom-3.5 sm:left-3.5 bg-[#f5efe2]/95 border border-[#8c6b48]/45 rounded px-1.5 py-0.5 sm:px-2 sm:py-1 text-left shadow-xs z-20 pointer-events-none">
+              <p className="text-[4.8px] sm:text-[6.8px] font-medium text-[#6e5742] leading-none">
+                Parking pot
               </p>
-              <p className="text-[8px] sm:text-[10.5px] font-black text-emerald-800 mt-0.5 leading-none">
+              <p className="font-mono-num text-[7px] sm:text-[10px] font-semibold text-[#1e5c3b] mt-0.5 leading-none">
                 {formatKwacha(state.freeParkingPot)}
               </p>
             </div>
           )}
 
-          {/* True 6-Sided 3D Ivory Dice Overlay */}
+          {/* Non-Blocking Tabletop Event Slip (Rent Paid / Tax / Earned / Bought / Jail) */}
+          {activeNotice && !diceOverlay && (
+            <div
+              key={activeNotice.seq}
+              className="absolute inset-x-3 sm:inset-x-6 top-1/2 -translate-y-1/2 z-35 pointer-events-none flex justify-center animate-sheet-rise"
+            >
+              <div
+                className={`w-full max-w-[235px] sm:max-w-[270px] rounded-xl bg-[#201610]/96 border px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-[0_14px_34px_rgba(0,0,0,0.62)] text-center ${
+                  activeNotice.kind === 'earned'
+                    ? 'border-[#4fb87d]/60'
+                    : activeNotice.kind === 'rent' || activeNotice.kind === 'paid' || activeNotice.kind === 'jail'
+                      ? 'border-[#d97066]/55'
+                      : 'border-[#c87d44]/55'
+                }`}
+              >
+                {/* Payer -> Recipient Row */}
+                {(noticeFrom || noticeTo) && (
+                  <div className="flex items-center justify-center gap-1.5 mb-1.5">
+                    {noticeFrom && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#140d09] border border-[#f5efe6]/10 text-[10px] sm:text-[11px] font-medium text-[#f5efe6]">
+                        <span
+                          className="w-2 h-2 rounded-full border border-white/30 shrink-0"
+                          style={{ backgroundColor: noticeFrom.token.color }}
+                        />
+                        <span className="truncate max-w-[74px]">{noticeFrom.name}</span>
+                      </span>
+                    )}
+                    {noticeFrom && noticeTo && (
+                      <ArrowRight className="w-3 h-3 text-[#c87d44] shrink-0" strokeWidth={2} />
+                    )}
+                    {noticeTo && (
+                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#140d09] border border-[#f5efe6]/10 text-[10px] sm:text-[11px] font-medium text-[#f5efe6]">
+                        <span
+                          className="w-2 h-2 rounded-full border border-white/30 shrink-0"
+                          style={{ backgroundColor: noticeTo.token.color }}
+                        />
+                        <span className="truncate max-w-[74px]">{noticeTo.name}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Bold Kwacha Amount */}
+                {activeNotice.amount !== undefined && activeNotice.amount > 0 && (
+                  <p
+                    className={`font-mono-num text-base sm:text-xl font-semibold leading-tight ${
+                      activeNotice.kind === 'earned'
+                        ? 'text-[#6ed198]'
+                        : activeNotice.kind === 'rent'
+                          ? 'text-[#f2b579]'
+                          : activeNotice.kind === 'paid'
+                            ? 'text-[#f08078]'
+                            : 'text-[#e8c693]'
+                    }`}
+                  >
+                    {activeNotice.kind === 'earned'
+                      ? `+${formatKwacha(activeNotice.amount)}`
+                      : activeNotice.kind === 'paid'
+                        ? `-${formatKwacha(activeNotice.amount)}`
+                        : formatKwacha(activeNotice.amount)}
+                  </p>
+                )}
+
+                <p className="font-display text-xs sm:text-sm font-semibold text-[#faf4ea] mt-0.5 leading-snug">
+                  {activeNotice.title}
+                </p>
+                {activeNotice.subtitle && (
+                  <p className="text-[10px] sm:text-[11px] text-[#b8a999] mt-0.5 leading-tight">
+                    {activeNotice.subtitle}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Real Physics 3D Ivory Dice Overlay */}
           {diceOverlay && (
             <Dice3D
               values={diceOverlay.values}
@@ -458,7 +632,7 @@ export const Board: React.FC<BoardProps> = ({
           )}
         </div>
 
-        {/* 40 Board Tiles */}
+        {/* ================= 40 BOARD TILES ================= */}
         {ZAMBIA_BOARD.map((space) => {
           const { row, col, side } = getGridCoords(space.id);
           const prop = state.properties[space.id];
@@ -478,15 +652,18 @@ export const Board: React.FC<BoardProps> = ({
             );
           }
 
-          const isLongName = space.shortName.length >= 11;
-          const nameSizeClass = isLongName
-            ? 'text-[4.4px] sm:text-[5.8px] tracking-tighter'
-            : 'text-[5px] sm:text-[6.6px] tracking-tight';
+          const isVeryLongName = space.shortName.length >= 12;
+          const isLongName = space.shortName.length >= 9;
+          const nameSizeClass = isVeryLongName
+            ? 'text-[4px] sm:text-[5.4px] leading-[1.02] break-words'
+            : isLongName
+              ? 'text-[4.4px] sm:text-[5.8px] leading-[1.04] break-words'
+              : 'text-[5px] sm:text-[6.6px] leading-[1.06]';
 
           const priceLabel = space.price
             ? formatKwacha(space.price)
             : space.taxAmount
-              ? `PAY ${formatKwacha(space.taxAmount)}`
+              ? formatKwacha(space.taxAmount)
               : '';
 
           const renderBuildings = (vertical: boolean) => (
@@ -494,20 +671,11 @@ export const Board: React.FC<BoardProps> = ({
               {prop && prop.houses > 0 && prop.houses < 5 && (
                 <div className={`flex ${vertical ? 'flex-col' : 'flex-row'} items-center justify-center gap-[1px]`}>
                   {Array.from({ length: prop.houses }).map((_, i) => (
-                    <span
-                      key={i}
-                      className="w-1.5 h-1.5 bg-emerald-400 border border-neutral-950 rounded-[1px]"
-                    />
+                    <MiniatureHouse key={i} />
                   ))}
                 </div>
               )}
-              {prop && prop.houses === 5 && (
-                <span
-                  className={`${
-                    vertical ? 'w-1.5 h-2.5' : 'w-2.5 h-1.5'
-                  } bg-red-600 border border-neutral-950 rounded-[1px]`}
-                />
-              )}
+              {prop && prop.houses === 5 && <MiniatureHotel />}
             </>
           );
 
@@ -515,21 +683,21 @@ export const Board: React.FC<BoardProps> = ({
             <div className="flex-1 w-full min-h-0 flex flex-col items-center justify-between px-0.5 py-0.5 sm:py-1 text-center overflow-hidden">
               {side === 'top' ? (
                 <>
-                  <span className="text-[5px] sm:text-[7px] font-extrabold text-neutral-900 leading-none">
+                  <span className="font-mono-num text-[4.8px] sm:text-[6.8px] font-semibold text-[#4c3b2c] leading-none">
                     {priceLabel || '\u00A0'}
                   </span>
                   {!colorMeta && renderSpaceIcon(space, 'w-3 h-3 sm:w-4.5 sm:h-4.5')}
-                  <span className={`${nameSizeClass} font-black uppercase leading-[1.05] text-neutral-900 w-full`}>
+                  <span className={`${nameSizeClass} font-semibold text-[#1f1610] w-full`}>
                     {space.shortName}
                   </span>
                 </>
               ) : (
                 <>
-                  <span className={`${nameSizeClass} font-black uppercase leading-[1.05] text-neutral-900 w-full`}>
+                  <span className={`${nameSizeClass} font-semibold text-[#1f1610] w-full`}>
                     {space.shortName}
                   </span>
                   {!colorMeta && renderSpaceIcon(space, 'w-3 h-3 sm:w-4.5 sm:h-4.5')}
-                  <span className="text-[5px] sm:text-[7px] font-extrabold text-neutral-900 leading-none">
+                  <span className="font-mono-num text-[4.8px] sm:text-[6.8px] font-semibold text-[#4c3b2c] leading-none">
                     {priceLabel || '\u00A0'}
                   </span>
                 </>
@@ -539,11 +707,11 @@ export const Board: React.FC<BoardProps> = ({
 
           const verticalBody = (
             <div className="w-full h-full flex flex-col items-center justify-between py-0.5 px-0.5 sm:py-1 sm:px-1 text-center overflow-hidden">
-              <span className={`${nameSizeClass} font-black uppercase leading-[1.05] text-neutral-900`}>
+              <span className={`${nameSizeClass} font-semibold text-[#1f1610]`}>
                 {space.shortName}
               </span>
               {!colorMeta && renderSpaceIcon(space, 'w-3 h-3 sm:w-4 sm:h-4')}
-              <span className="text-[5px] sm:text-[7px] font-extrabold text-neutral-900 leading-none">
+              <span className="font-mono-num text-[4.8px] sm:text-[6.8px] font-semibold text-[#4c3b2c] leading-none">
                 {priceLabel || '\u00A0'}
               </span>
             </div>
@@ -555,19 +723,28 @@ export const Board: React.FC<BoardProps> = ({
               type="button"
               onClick={() => onSelectSpace(space.id)}
               style={{ gridRow: row, gridColumn: col }}
-              className={`relative w-full h-full min-w-0 min-h-0 bg-[#d5e8d4] hover:bg-[#e5f3e4] transition-colors cursor-pointer ${
-                isCurrentHighlight ? 'animate-tile-pulse bg-[#edf7dc]' : ''
+              className={`relative w-full h-full min-w-0 min-h-0 linen-tile hover:brightness-[1.03] transition-[filter,box-shadow] duration-150 cursor-pointer overflow-visible ${
+                isCurrentHighlight ? 'animate-tile-settle' : ''
               } ${prop?.mortgaged ? 'opacity-65' : ''}`}
               title={`${space.name}${space.price ? ` — ${formatKwacha(space.price)}` : ''}`}
             >
-              {owner && <OwnerPennant side={side} color={owner.token.color} ownerName={owner.name} />}
+              {/* Outer-bleed notched ownership pennant bearing player initial */}
+              {owner && (
+                <OwnerOuterFlag
+                  side={side}
+                  color={owner.token.color}
+                  textColor={owner.token.textColor ?? '#ffffff'}
+                  initial={initialsByPlayer[owner.id] ?? owner.name[0]?.toUpperCase() ?? 'P'}
+                  ownerName={owner.name}
+                />
+              )}
 
               <div className="w-full h-full overflow-hidden">
                 {side === 'bottom' && (
                   <div className="w-full h-full flex flex-col">
                     {colorMeta && (
                       <div
-                        className="shrink-0 w-full h-[22%] border-b-[1.5px] border-neutral-900 flex items-center justify-center"
+                        className="shrink-0 w-full h-[23%] border-b border-[#2b1f16]/80 flex items-center justify-center shadow-[inset_0_-1px_2px_rgba(0,0,0,0.2)]"
                         style={{ backgroundColor: colorMeta.hex }}
                       >
                         {renderBuildings(false)}
@@ -582,7 +759,7 @@ export const Board: React.FC<BoardProps> = ({
                     {horizontalBody}
                     {colorMeta && (
                       <div
-                        className="shrink-0 w-full h-[22%] border-t-[1.5px] border-neutral-900 flex items-center justify-center"
+                        className="shrink-0 w-full h-[23%] border-t border-[#2b1f16]/80 flex items-center justify-center shadow-[inset_0_1px_2px_rgba(0,0,0,0.2)]"
                         style={{ backgroundColor: colorMeta.hex }}
                       >
                         {renderBuildings(false)}
@@ -595,7 +772,7 @@ export const Board: React.FC<BoardProps> = ({
                   <div className="w-full h-full flex flex-row-reverse">
                     {colorMeta && (
                       <div
-                        className="shrink-0 w-[22%] h-full border-l-[1.5px] border-neutral-900 flex flex-col items-center justify-center"
+                        className="shrink-0 w-[23%] h-full border-l border-[#2b1f16]/80 flex flex-col items-center justify-center shadow-[inset_1px_0_2px_rgba(0,0,0,0.2)]"
                         style={{ backgroundColor: colorMeta.hex }}
                       >
                         {renderBuildings(true)}
@@ -609,7 +786,7 @@ export const Board: React.FC<BoardProps> = ({
                   <div className="w-full h-full flex flex-row">
                     {colorMeta && (
                       <div
-                        className="shrink-0 w-[22%] h-full border-r-[1.5px] border-neutral-900 flex flex-col items-center justify-center"
+                        className="shrink-0 w-[23%] h-full border-r border-[#2b1f16]/80 flex flex-col items-center justify-center shadow-[inset_-1px_0_2px_rgba(0,0,0,0.2)]"
                         style={{ backgroundColor: colorMeta.hex }}
                       >
                         {renderBuildings(true)}
@@ -622,8 +799,8 @@ export const Board: React.FC<BoardProps> = ({
 
               {prop?.mortgaged && (
                 <span className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
-                  <span className="bg-red-700/90 text-white text-[5px] sm:text-[6.5px] font-black px-1 rounded -rotate-12">
-                    MORT
+                  <span className="bg-[#7c231e]/92 text-[#faf4ea] text-[4.8px] sm:text-[6px] font-semibold px-1 py-0.5 rounded-[2px] -rotate-12">
+                    Mortgaged
                   </span>
                 </span>
               )}
@@ -631,27 +808,7 @@ export const Board: React.FC<BoardProps> = ({
           );
         })}
 
-        {/* ================= FLOATING 3D MOTION TRAIL SVG OVERLAY ================= */}
-        {trailCoords && movingToken && (
-          <svg
-            key={`trail-${movingToken.stepKey}`}
-            viewBox="0 0 100 100"
-            className="absolute inset-0 w-full h-full pointer-events-none z-25"
-          >
-            <path
-              d={`M ${trailCoords.from.x} ${trailCoords.from.y} Q ${trailCoords.mx} ${trailCoords.my} ${trailCoords.to.x} ${trailCoords.to.y}`}
-              fill="none"
-              stroke="rgba(255,255,255,0.92)"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeDasharray="120"
-              className="animate-trail-swoosh"
-              style={{ filter: 'drop-shadow(0 0 3px rgba(255,255,255,0.9))' }}
-            />
-          </svg>
-        )}
-
-        {/* ================= FLOATING 3D SCULPTED PLAYER FIGURINES LAYER ================= */}
+        {/* ================= SCULPTED METAL FIGURINES LAYER ================= */}
         <div className="absolute inset-0 pointer-events-none z-30">
           {state.players
             .filter((p) => !p.bankrupt)
@@ -660,24 +817,27 @@ export const Board: React.FC<BoardProps> = ({
               const center = getSpaceCenterPercent(pos);
               const siblings = occupantsByPos[pos] ?? [p];
               const idxInTile = siblings.findIndex((s) => s.id === p.id);
-              const offset = siblings.length > 1 ? CLUSTER_OFFSETS[idxInTile % CLUSTER_OFFSETS.length] : { dx: 0, dy: 0 };
+              const offset =
+                siblings.length > 1
+                  ? CLUSTER_OFFSETS[idxInTile % CLUSTER_OFFSETS.length]
+                  : { dx: 0, dy: 0 };
               const isMoving = movingToken?.playerId === p.id;
               const isActive = p.id === currentPlayer.id;
 
-              const moveTransMs = isMoving ? Math.round(movingToken.hopDurationMs * 0.82) : 240;
+              const moveTransMs = isMoving ? Math.round(movingToken.hopDurationMs * 0.86) : 260;
 
               return (
                 <div
                   key={p.id}
                   style={{
-                    left: `${center.x + offset.dx}%`,
-                    top: `${center.y + offset.dy}%`,
+                    left: `${(center.x + offset.dx).toFixed(2)}%`,
+                    top: `${(center.y + offset.dy).toFixed(2)}%`,
                     transition: `left ${moveTransMs}ms cubic-bezier(0.25, 0.46, 0.45, 0.94), top ${moveTransMs}ms cubic-bezier(0.25, 0.46, 0.45, 0.94)`,
                     zIndex: isMoving ? 40 : isActive ? 35 : 30,
+                    willChange: 'left, top',
                   }}
                   className="absolute -translate-x-1/2 -translate-y-1/2"
                 >
-                  {/* Colored metallic base ring under active/all pieces for instant identification */}
                   <div
                     key={isMoving ? `hop-${movingToken.stepKey}` : 'idle'}
                     style={
@@ -689,15 +849,12 @@ export const Board: React.FC<BoardProps> = ({
                       isMoving ? 'animate-token-arc' : ''
                     }`}
                   >
-                    <span
-                      className="absolute bottom-0 w-[85%] h-[28%] rounded-full opacity-90 border border-black/50"
-                      style={{ backgroundColor: p.token.color }}
-                    />
                     <TokenPiece
                       tokenId={p.token.id}
                       size="sm"
                       jumping={isMoving}
                       showShadow
+                      ringColor={p.token.color}
                       className="sm:w-8 sm:h-8"
                     />
                   </div>
@@ -706,16 +863,17 @@ export const Board: React.FC<BoardProps> = ({
             })}
         </div>
 
-        {/* ================= CELEBRATORY +K2,000 PASS GO POP-UP ================= */}
+        {/* ================= PASS GO SALARY SLIP ================= */}
         {passGoPopKey && (
           <div
             key={passGoPopKey}
-            style={{ left: '92%', top: '86%' }}
-            className="absolute z-50 pointer-events-none animate-go-pop whitespace-nowrap px-3 py-1 rounded-full bg-gradient-to-r from-emerald-600 to-emerald-500 text-white font-black text-xs sm:text-sm border-2 border-amber-300 shadow-xl"
+            style={{ left: '91%', top: '85%' }}
+            className="absolute z-50 pointer-events-none animate-go-pop whitespace-nowrap px-2.5 py-1 rounded bg-[#1b4a32] text-[#f5efe6] font-mono-num font-semibold text-[11px] sm:text-xs border border-[#c87d44]/75 shadow-lg"
           >
-            +K2,000 PASS GO!
+            +K2,000 · GO
           </div>
         )}
+      </div>
       </div>
     </div>
   );

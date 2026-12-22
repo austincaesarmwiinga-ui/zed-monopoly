@@ -45,56 +45,67 @@ export const DeedModal: React.FC<DeedModalProps> = ({
   const colorMeta = space.colorGroup ? COLOR_GROUP_META[space.colorGroup] : null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <div
-        className="bg-white border-2 border-neutral-900 rounded-xl shadow-[6px_6px_0px_#1a1a1a] w-full max-w-sm overflow-hidden"
+        className="linen-tile border border-[#3a2b20] rounded-xl shadow-[0_24px_56px_rgba(0,0,0,0.65)] w-full max-w-sm overflow-hidden text-[#1f1610] animate-sheet-rise"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Classic Title Deed Header */}
+        {/* Title Deed Header */}
         <div
-          className="px-4 py-3.5 border-b-2 border-neutral-900 flex items-start justify-between gap-2"
+          className="px-4 py-3.5 border-b border-[#3a2b20]/40 flex items-start justify-between gap-2"
           style={{
-            backgroundColor: colorMeta ? colorMeta.hex : '#cde6d0',
-            color: colorMeta ? colorMeta.textHex : '#111111',
+            backgroundColor: colorMeta ? colorMeta.hex : '#ded4c2',
+            color: colorMeta ? colorMeta.textHex : '#1f1610',
           }}
         >
           <div>
-            <p className="text-[10px] font-bold uppercase tracking-widest opacity-85">
-              {space.province ? `${space.province} Province` : space.type.toUpperCase()}
+            <p className="text-[10px] font-medium tracking-[0.14em] opacity-85">
+              {space.province ? `${space.province} Province` : space.type}
             </p>
-            <h3 className="text-lg font-black leading-tight">{space.name}</h3>
+            <h3 className="font-display text-lg font-bold leading-snug mt-0.5">{space.name}</h3>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded hover:bg-black/15 cursor-pointer"
+            className="p-1 rounded-md hover:bg-black/15 cursor-pointer transition-colors"
             aria-label="Close"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4.5 h-4.5" strokeWidth={1.6} />
           </button>
         </div>
 
         <div className="p-4 space-y-3 text-xs">
           {space.driver && (
-            <p className="text-neutral-600 bg-neutral-50 border border-neutral-200 rounded p-2 leading-relaxed">
+            <p className="text-[#4a392a] bg-[#e8dfcf]/80 border border-[#8c6b48]/25 rounded-lg p-2.5 leading-relaxed">
               {space.driver}
             </p>
           )}
 
           {/* Owner & Status */}
           {prop && (
-            <div className="flex items-center justify-between bg-neutral-100 rounded px-3 py-2 border border-neutral-200">
-              <span className="font-bold text-neutral-600">Owner</span>
-              <span className="font-black text-neutral-900 flex items-center gap-1.5">
+            <div className="flex items-center justify-between bg-[#e8dfcf]/80 rounded-lg px-3 py-2 border border-[#8c6b48]/25">
+              <span className="text-[#5e4733]">Owner</span>
+              <span className="font-semibold text-[#1f1610] flex items-center gap-1.5">
                 {owner ? (
                   <>
                     <TokenPiece tokenId={owner.token.id} size="xs" />
-                    <span style={{ color: owner.token.color }}>{owner.name}</span>
+                    <span
+                      className="w-2.5 h-2.5 rounded-full border border-black/25 shrink-0"
+                      style={{ backgroundColor: owner.token.color }}
+                    />
+                    <span className="text-[#1f1610]">{owner.name}</span>
                     {prop.mortgaged && (
-                      <span className="text-[10px] bg-red-600 text-white px-1.5 py-0.5 rounded">MORTGAGED</span>
+                      <span className="text-[10px] bg-[#942622] text-[#faf4ea] px-1.5 py-0.5 rounded">
+                        Mortgaged
+                      </span>
                     )}
                   </>
                 ) : (
-                  <span className="text-emerald-700">Available ({formatKwacha(space.price ?? 0)})</span>
+                  <span className="text-[#1f6e46] font-mono-num">
+                    Available ({formatKwacha(space.price ?? 0)})
+                  </span>
                 )}
               </span>
             </div>
@@ -102,58 +113,66 @@ export const DeedModal: React.FC<DeedModalProps> = ({
 
           {/* Rent Table for Properties */}
           {space.type === 'property' && space.rents && (
-            <div className="border border-neutral-300 rounded-lg overflow-hidden">
-              <div className="bg-neutral-100 px-3 py-1.5 font-black uppercase text-[10px] text-neutral-600 border-b border-neutral-300">
-                Rent Schedule
+            <div className="border border-[#8c6b48]/35 rounded-lg overflow-hidden bg-[#f8f3e9]">
+              <div className="bg-[#e8dfcf] px-3 py-1.5 font-medium text-[11px] text-[#5e4733] border-b border-[#8c6b48]/25">
+                Rent schedule
               </div>
-              <div className="divide-y divide-neutral-200 px-3">
+              <div className="divide-y divide-[#8c6b48]/20 px-3">
                 <div className="py-1.5 flex justify-between">
-                  <span>Base Rent</span>
-                  <span className="font-bold">{formatKwacha(space.rents[0])}</span>
+                  <span>Base rent</span>
+                  <span className="font-mono-num font-semibold">{formatKwacha(space.rents[0])}</span>
                 </div>
                 <div className="py-1.5 flex justify-between">
-                  <span>With Full Color Set</span>
-                  <span className="font-bold">{formatKwacha(space.rents[0] * 2)}</span>
+                  <span>With full colour set</span>
+                  <span className="font-mono-num font-semibold">{formatKwacha(space.rents[0] * 2)}</span>
                 </div>
                 <div className="py-1.5 flex justify-between">
-                  <span>With 1 House</span>
-                  <span className="font-bold">{formatKwacha(space.rents[1])}</span>
+                  <span>1 House</span>
+                  <span className="font-mono-num font-semibold">{formatKwacha(space.rents[1])}</span>
                 </div>
                 <div className="py-1.5 flex justify-between">
-                  <span>With 2 Houses</span>
-                  <span className="font-bold">{formatKwacha(space.rents[2])}</span>
+                  <span>2 Houses</span>
+                  <span className="font-mono-num font-semibold">{formatKwacha(space.rents[2])}</span>
                 </div>
                 <div className="py-1.5 flex justify-between">
-                  <span>With 3 Houses</span>
-                  <span className="font-bold">{formatKwacha(space.rents[3])}</span>
+                  <span>3 Houses</span>
+                  <span className="font-mono-num font-semibold">{formatKwacha(space.rents[3])}</span>
                 </div>
                 <div className="py-1.5 flex justify-between">
-                  <span>With 4 Houses</span>
-                  <span className="font-bold">{formatKwacha(space.rents[4])}</span>
+                  <span>4 Houses</span>
+                  <span className="font-mono-num font-semibold">{formatKwacha(space.rents[4])}</span>
                 </div>
-                <div className="py-1.5 flex justify-between bg-amber-50/70 -mx-3 px-3">
-                  <span className="font-bold">With HOTEL</span>
-                  <span className="font-black text-red-700">{formatKwacha(space.rents[5])}</span>
+                <div className="py-1.5 flex justify-between bg-[#e8dfcf]/65 -mx-3 px-3">
+                  <span className="font-semibold">Hotel</span>
+                  <span className="font-mono-num font-semibold text-[#942622]">
+                    {formatKwacha(space.rents[5])}
+                  </span>
                 </div>
               </div>
-              <div className="bg-neutral-50 border-t border-neutral-300 px-3 py-2 flex justify-between text-[11px]">
-                <span>House Cost: <strong>{formatKwacha(space.houseCost ?? 0)}</strong></span>
-                <span>Mortgage: <strong>{formatKwacha(space.mortgageValue ?? 0)}</strong></span>
+              <div className="bg-[#ebe3d4] border-t border-[#8c6b48]/25 px-3 py-2 flex justify-between text-[11px] text-[#4a392a]">
+                <span>
+                  House cost <strong className="font-mono-num">{formatKwacha(space.houseCost ?? 0)}</strong>
+                </span>
+                <span>
+                  Mortgage <strong className="font-mono-num">{formatKwacha(space.mortgageValue ?? 0)}</strong>
+                </span>
               </div>
             </div>
           )}
 
           {/* Rent Table for Airports */}
           {space.type === 'airport' && (
-            <div className="border border-neutral-300 rounded-lg overflow-hidden">
-              <div className="bg-neutral-100 px-3 py-1.5 font-black uppercase text-[10px] text-neutral-600 border-b border-neutral-300">
-                Airport Landing Fees
+            <div className="border border-[#8c6b48]/35 rounded-lg overflow-hidden bg-[#f8f3e9]">
+              <div className="bg-[#e8dfcf] px-3 py-1.5 font-medium text-[11px] text-[#5e4733] border-b border-[#8c6b48]/25">
+                Airport landing fees
               </div>
-              <div className="divide-y divide-neutral-200 px-3">
+              <div className="divide-y divide-[#8c6b48]/20 px-3">
                 {AIRPORT_RENTS.map((r, i) => (
                   <div key={i} className="py-1.5 flex justify-between">
-                    <span>If {i + 1} Airport{i > 0 ? 's' : ''} owned</span>
-                    <span className="font-bold">{formatKwacha(r)}</span>
+                    <span>
+                      {i + 1} Airport{i > 0 ? 's' : ''} owned
+                    </span>
+                    <span className="font-mono-num font-semibold">{formatKwacha(r)}</span>
                   </div>
                 ))}
               </div>
@@ -162,48 +181,65 @@ export const DeedModal: React.FC<DeedModalProps> = ({
 
           {/* Rent Table for Utilities */}
           {space.type === 'utility' && (
-            <div className="border border-neutral-300 rounded-lg p-3 space-y-1.5">
-              <p>• If 1 utility is owned, rent is <strong>{UTILITY_MULTIPLIER_ONE}x</strong> dice roll.</p>
-              <p>• If both <strong>ZESCO &amp; Kafubu Water</strong> are owned, rent is <strong>{UTILITY_MULTIPLIER_TWO}x</strong> dice roll.</p>
-              <p className="text-neutral-500 pt-1">Mortgage Value: {formatKwacha(space.mortgageValue ?? 0)}</p>
+            <div className="border border-[#8c6b48]/35 rounded-lg p-3 space-y-1.5 bg-[#f8f3e9]">
+              <p>
+                1 utility owned: <strong className="font-mono-num">{UTILITY_MULTIPLIER_ONE}x</strong> dice roll.
+              </p>
+              <p>
+                Both ZESCO &amp; Kafubu Water:{' '}
+                <strong className="font-mono-num">{UTILITY_MULTIPLIER_TWO}x</strong> dice roll.
+              </p>
+              <p className="text-[#6e5742] pt-1">
+                Mortgage value: <span className="font-mono-num">{formatKwacha(space.mortgageValue ?? 0)}</span>
+              </p>
             </div>
           )}
 
           {/* Owner Actions */}
           {isOwnerTurn && prop && (
-            <div className="pt-2 border-t border-neutral-200 grid grid-cols-2 gap-2">
+            <div className="pt-2 border-t border-[#8c6b48]/25 grid grid-cols-2 gap-2">
               {canBuildHouse(state, currentPlayer.id, spaceId) && (
                 <button
                   onClick={() => onBuildHouse(spaceId)}
-                  className="flex items-center justify-center gap-1 py-2 px-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-lg border border-neutral-900 cursor-pointer"
+                  className="flex items-center justify-center gap-1.5 py-2 px-2.5 bg-[#1f6e46] hover:bg-[#268253] text-[#faf4ea] font-medium rounded-lg cursor-pointer transition-colors"
                 >
-                  {prop.houses === 4 ? <Building2 className="w-3.5 h-3.5" /> : <Home className="w-3.5 h-3.5" />}
-                  {prop.houses === 4 ? 'Build Hotel' : 'Build House'}
+                  {prop.houses === 4 ? (
+                    <Building2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+                  ) : (
+                    <Home className="w-3.5 h-3.5" strokeWidth={1.6} />
+                  )}
+                  {prop.houses === 4 ? 'Build hotel' : 'Build house'}
                 </button>
               )}
               {canSellHouse(state, currentPlayer.id, spaceId) && (
                 <button
                   onClick={() => onSellHouse(spaceId)}
-                  className="py-2 px-2.5 bg-amber-100 hover:bg-amber-200 text-amber-950 font-bold rounded-lg border border-neutral-900 cursor-pointer"
+                  className="py-2 px-2.5 bg-[#e6d7be] hover:bg-[#d9c5a5] text-[#2b1f16] font-medium rounded-lg border border-[#8c6b48]/40 cursor-pointer transition-colors"
                 >
-                  Sell Building (+{formatKwacha(Math.floor((space.houseCost ?? 0) / 2))})
+                  <span>
+                    Sell (<span className="font-mono-num">+{formatKwacha(Math.floor((space.houseCost ?? 0) / 2))}</span>)
+                  </span>
                 </button>
               )}
               {canMortgage(state, currentPlayer.id, spaceId) && (
                 <button
                   onClick={() => onMortgage(spaceId)}
-                  className="flex items-center justify-center gap-1 py-2 px-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 font-bold rounded-lg border border-neutral-900 cursor-pointer"
+                  className="flex items-center justify-center gap-1 py-2 px-2.5 bg-[#e8dfcf] hover:bg-[#dcd0ba] text-[#2b1f16] font-medium rounded-lg border border-[#8c6b48]/40 cursor-pointer transition-colors"
                 >
-                  <Landmark className="w-3.5 h-3.5" />
-                  Mortgage (+{formatKwacha(space.mortgageValue ?? 0)})
+                  <Landmark className="w-3.5 h-3.5" strokeWidth={1.6} />
+                  <span>
+                    Mortgage (<span className="font-mono-num">+{formatKwacha(space.mortgageValue ?? 0)}</span>)
+                  </span>
                 </button>
               )}
               {canUnmortgage(state, currentPlayer.id, spaceId) && (
                 <button
                   onClick={() => onUnmortgage(spaceId)}
-                  className="py-2 px-2.5 bg-blue-700 hover:bg-blue-800 text-white font-bold rounded-lg border border-neutral-900 cursor-pointer"
+                  className="py-2 px-2.5 bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] font-medium rounded-lg cursor-pointer transition-colors"
                 >
-                  Unmortgage (-{formatKwacha(getUnmortgageCost(space))})
+                  <span>
+                    Unmortgage (<span className="font-mono-num">-{formatKwacha(getUnmortgageCost(space))}</span>)
+                  </span>
                 </button>
               )}
             </div>

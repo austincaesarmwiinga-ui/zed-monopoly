@@ -65,6 +65,8 @@ export interface TokenDef {
   name: string;
   emoji: string;
   color: string;
+  /** High-contrast ink color for initials rendered over `color` */
+  textColor?: string;
 }
 
 export interface Player {
@@ -137,6 +139,16 @@ export interface PendingDebt {
   reason: string;
 }
 
+export interface TabletopNotice {
+  seq: number;
+  kind: 'rent' | 'paid' | 'earned' | 'buy' | 'jail' | 'trade';
+  title: string;
+  subtitle?: string;
+  amount?: number;
+  fromPlayerId?: string;
+  toPlayerId?: string;
+}
+
 export interface GameState {
   id: string;
   turnNumber: number;
@@ -158,9 +170,24 @@ export interface GameState {
   pendingDebt: PendingDebt | null;
   winnerId: string | null;
   logs: LogEntry[];
+  /** Structured on-table event slip for rent, taxes, earnings, purchases & jail */
+  lastNotice?: TabletopNotice;
   /** Used to trigger UI/sound events cleanly */
   lastEvent?: {
-    type: 'roll' | 'buy' | 'rent' | 'jail' | 'card' | 'build' | 'auction' | 'bankrupt' | 'win' | 'trade' | 'go';
+    type:
+      | 'roll'
+      | 'buy'
+      | 'rent'
+      | 'money_paid'
+      | 'money_earned'
+      | 'jail'
+      | 'card'
+      | 'build'
+      | 'auction'
+      | 'bankrupt'
+      | 'win'
+      | 'trade'
+      | 'go';
     seq: number;
   };
 }

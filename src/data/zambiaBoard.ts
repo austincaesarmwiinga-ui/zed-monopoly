@@ -17,23 +17,29 @@ export const COLOR_GROUP_META: Record<
   ColorGroup,
   { label: string; hex: string; textHex: string; borderHex: string }
 > = {
-  brown: { label: 'Muchinga', hex: '#7c4a2d', textHex: '#ffffff', borderHex: '#5a341e' },
-  lightblue: { label: 'Outer Provinces', hex: '#7cc6e8', textHex: '#0f293a', borderHex: '#4fa3cb' },
-  pink: { label: 'Central & South Corridor', hex: '#d64188', textHex: '#ffffff', borderHex: '#a92c67' },
-  orange: { label: 'Eastern & Copperbelt', hex: '#ef7d1a', textHex: '#ffffff', borderHex: '#c25f0c' },
-  red: { label: 'Industrial & Rail Belt', hex: '#d92626', textHex: '#ffffff', borderHex: '#a51818' },
-  yellow: { label: 'Tourism & Copper Mines', hex: '#f2cc1c', textHex: '#1f1a00', borderHex: '#c9a60a' },
-  green: { label: 'Mining & Logistics Powerhouses', hex: '#1d8a4e', textHex: '#ffffff', borderHex: '#136538' },
-  darkblue: { label: 'Economic Capitals', hex: '#18429b', textHex: '#ffffff', borderHex: '#0f2d6d' },
+  brown: { label: 'Muchinga', hex: '#6e4228', textHex: '#faf4ea', borderHex: '#4f2e1b' },
+  lightblue: { label: 'Outer Provinces', hex: '#6da9c7', textHex: '#13242e', borderHex: '#4b829e' },
+  pink: { label: 'Central & South Corridor', hex: '#b53f74', textHex: '#faf4ea', borderHex: '#8a2b56' },
+  orange: { label: 'Eastern & Copperbelt', hex: '#cf6f1f', textHex: '#faf4ea', borderHex: '#9e5113' },
+  red: { label: 'Industrial & Rail Belt', hex: '#b82c2a', textHex: '#faf4ea', borderHex: '#8a1e1c' },
+  yellow: { label: 'Tourism & Copper Mines', hex: '#d4ac2b', textHex: '#1e1608', borderHex: '#a38219' },
+  green: { label: 'Mining & Logistics Powerhouses', hex: '#1f6e46', textHex: '#faf4ea', borderHex: '#144d30' },
+  darkblue: { label: 'Economic Capitals', hex: '#1e3e7a', textHex: '#faf4ea', borderHex: '#132a54' },
 };
 
+/**
+ * 6 High-Contrast Non-Board Player Enamel Colors.
+ * Deliberately avoids all 8 town color bands (brown, light blue, pink, orange,
+ * red, yellow, green, dark blue) so player tokens and outer ownership flags
+ * read unmistakably against every property on the board.
+ */
 export const ZAMBIA_TOKENS: TokenDef[] = [
-  { id: 'eagle', name: 'Fish Eagle', emoji: '🦅', color: '#15803d' },
-  { id: 'copper', name: 'Copper Ingot', emoji: '🧱', color: '#c2410c' },
-  { id: 'drum', name: 'Ngoma Drum', emoji: '🥁', color: '#b91c1c' },
-  { id: 'jeep', name: 'Safari 4x4', emoji: '🚙', color: '#1d4ed8' },
-  { id: 'crown', name: 'Zambezi Boat', emoji: '⛵', color: '#a16207' },
-  { id: 'plane', name: 'Proflight Jet', emoji: '✈️', color: '#7e22ce' },
+  { id: 'eagle', name: 'Fish Eagle', emoji: '', color: '#0d9488', textColor: '#f8fafc' }, // Teal
+  { id: 'copper', name: 'Copper Ingot', emoji: '', color: '#7c3aed', textColor: '#f8fafc' }, // Royal Violet
+  { id: 'drum', name: 'Ngoma Drum', emoji: '', color: '#18181b', textColor: '#f5efe6' }, // Obsidian
+  { id: 'jeep', name: 'Safari 4x4', emoji: '', color: '#f5efe4', textColor: '#1b130e' }, // Pearl Ivory
+  { id: 'crown', name: 'Zambezi Boat', emoji: '', color: '#84cc16', textColor: '#172306' }, // Chartreuse Lime
+  { id: 'plane', name: 'Proflight Jet', emoji: '', color: '#94a3b8', textColor: '#0f172a' }, // Pewter Silver
 ];
 
 export const ZAMBIA_BOARD: BoardSpace[] = [

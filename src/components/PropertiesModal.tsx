@@ -32,30 +32,43 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = ({
   const ownedSpaces = ZAMBIA_BOARD.filter((s) => state.properties[s.id]?.ownerId === player.id);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/55 flex items-center justify-center p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-4"
+      onClick={onClose}
+    >
       <div
-        className="bg-white border-2 border-neutral-900 rounded-xl shadow-[6px_6px_0px_#1a1a1a] w-full max-w-lg max-h-[88vh] flex flex-col overflow-hidden"
+        className="bg-[#241912] border border-[#c87d44]/35 rounded-2xl shadow-2xl w-full max-w-lg max-h-[86vh] flex flex-col overflow-hidden animate-sheet-rise"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="bg-[#cde6d0] border-b-2 border-neutral-900 px-4 py-3 flex items-center justify-between">
+        <div className="bg-[#1b120d] border-b border-[#f5efe6]/10 px-5 py-3.5 flex items-center justify-between">
           <div>
-            <h3 className="font-black uppercase text-sm tracking-wide flex items-center gap-1.5">
+            <h3 className="font-display font-semibold text-base text-[#f5efe6] flex items-center gap-2">
               <TokenPiece tokenId={player.token.id} size="xs" />
-              <span>{player.name}&apos;s Properties ({ownedSpaces.length})</span>
+              <span>
+                {player.name}&apos;s portfolio{' '}
+                <span className="font-mono-num text-xs text-[#a69584]">({ownedSpaces.length})</span>
+              </span>
             </h3>
-            <p className="text-xs font-semibold text-neutral-700">
-              Available Cash: {formatKwacha(player.cash)}
+            <p className="text-xs text-[#a69584] mt-0.5">
+              Cash on hand:{' '}
+              <span className="font-mono-num font-semibold text-[#e6c391]">
+                {formatKwacha(player.cash)}
+              </span>
             </p>
           </div>
-          <button onClick={onClose} className="p-1 hover:bg-black/10 rounded cursor-pointer">
-            <X className="w-5 h-5" />
+          <button
+            onClick={onClose}
+            className="p-1.5 text-[#a69584] hover:text-[#f5efe6] hover:bg-[#f5efe6]/10 rounded-lg cursor-pointer transition-colors"
+            aria-label="Close"
+          >
+            <X className="w-4.5 h-4.5" strokeWidth={1.6} />
           </button>
         </div>
 
-        <div className="p-4 overflow-y-auto thin-scroll space-y-2.5">
+        <div className="p-4 overflow-y-auto thin-scroll space-y-2">
           {ownedSpaces.length === 0 ? (
-            <p className="text-sm text-neutral-500 text-center py-8">
-              You don&apos;t own any properties yet. Roll the dice and start building your Zambian empire!
+            <p className="text-sm text-[#9c8c7c] text-center py-10">
+              No deeds owned yet. Roll to acquire towns, airports, or utilities across Zambia.
             </p>
           ) : (
             ownedSpaces.map((sp) => {
@@ -69,22 +82,24 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = ({
               return (
                 <div
                   key={sp.id}
-                  className="border border-neutral-300 rounded-lg p-3 bg-neutral-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                  className="border border-[#f5efe6]/10 rounded-xl p-3 bg-[#1b130e] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
                 >
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-3 min-w-0">
                     <span
-                      className="w-3.5 h-10 rounded-xs border border-neutral-900 shrink-0"
-                      style={{ backgroundColor: colorMeta ? colorMeta.hex : '#94a3b8' }}
+                      className="w-2.5 h-9 rounded-xs shrink-0 border border-black/30"
+                      style={{ backgroundColor: colorMeta ? colorMeta.hex : '#8c7d6e' }}
                     />
                     <div className="min-w-0">
-                      <p className="text-sm font-black text-neutral-900 truncate flex items-center gap-1.5">
+                      <p className="text-sm font-medium text-[#f5efe6] truncate flex items-center gap-2">
                         {sp.shortName}
                         {prop.mortgaged && (
-                          <span className="text-[10px] bg-red-600 text-white px-1.5 py-0.5 rounded">MORT</span>
+                          <span className="text-[10px] bg-[#7c231e] text-[#faf4ea] px-1.5 py-0.5 rounded">
+                            Mortgaged
+                          </span>
                         )}
                       </p>
-                      <p className="text-[11px] text-neutral-600">
-                        {sp.province ? `${sp.province} • ` : ''}
+                      <p className="text-[11px] text-[#9c8c7c] mt-0.5">
+                        {sp.province ? `${sp.province} · ` : ''}
                         {prop.houses === 5
                           ? '1 Hotel'
                           : prop.houses > 0
@@ -98,34 +113,39 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = ({
                     {buildable && (
                       <button
                         onClick={() => onBuildHouse(sp.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded border border-neutral-900 cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#1f6e46] hover:bg-[#268253] text-[#faf4ea] text-xs font-medium rounded-lg cursor-pointer transition-colors"
                       >
-                        {prop.houses === 4 ? <Building2 className="w-3.5 h-3.5" /> : <Home className="w-3.5 h-3.5" />}
-                        +{prop.houses === 4 ? 'Hotel' : 'House'} ({formatKwacha(sp.houseCost ?? 0)})
+                        {prop.houses === 4 ? (
+                          <Building2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        ) : (
+                          <Home className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        )}
+                        +{prop.houses === 4 ? 'Hotel' : 'House'}{' '}
+                        <span className="font-mono-num">({formatKwacha(sp.houseCost ?? 0)})</span>
                       </button>
                     )}
                     {sellable && (
                       <button
                         onClick={() => onSellHouse(sp.id)}
-                        className="px-2.5 py-1.5 bg-amber-100 hover:bg-amber-200 text-amber-950 text-xs font-bold rounded border border-neutral-900 cursor-pointer"
+                        className="px-2.5 py-1.5 bg-[#332418] hover:bg-[#422f1f] text-[#e8be8c] text-xs font-medium rounded-lg border border-[#c87d44]/30 cursor-pointer transition-colors"
                       >
-                        Sell (+{formatKwacha(Math.floor((sp.houseCost ?? 0) / 2))})
+                        Sell <span className="font-mono-num">(+{formatKwacha(Math.floor((sp.houseCost ?? 0) / 2))})</span>
                       </button>
                     )}
                     {mortgageable && (
                       <button
                         onClick={() => onMortgage(sp.id)}
-                        className="px-2.5 py-1.5 bg-white hover:bg-neutral-100 text-neutral-900 text-xs font-bold rounded border border-neutral-900 cursor-pointer"
+                        className="px-2.5 py-1.5 bg-[#2a1f18] hover:bg-[#382920] text-[#e8d9c8] text-xs font-medium rounded-lg border border-[#f5efe6]/12 cursor-pointer transition-colors"
                       >
-                        Mortgage (+{formatKwacha(sp.mortgageValue ?? 0)})
+                        Mortgage <span className="font-mono-num">(+{formatKwacha(sp.mortgageValue ?? 0)})</span>
                       </button>
                     )}
                     {unmortgageable && (
                       <button
                         onClick={() => onUnmortgage(sp.id)}
-                        className="px-2.5 py-1.5 bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold rounded border border-neutral-900 cursor-pointer"
+                        className="px-2.5 py-1.5 bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] text-xs font-medium rounded-lg cursor-pointer transition-colors"
                       >
-                        Unmortgage (-{formatKwacha(getUnmortgageCost(sp))})
+                        Redeem <span className="font-mono-num">(-{formatKwacha(getUnmortgageCost(sp))})</span>
                       </button>
                     )}
                   </div>

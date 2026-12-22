@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Bot, Play, Plus, RotateCcw, Trash2, User } from 'lucide-react';
 import { STARTING_CASH, ZAMBIA_TOKENS, formatKwacha } from '../data/zambiaBoard';
 import { HouseRules, PlayerSetupConfig } from '../types/game';
+import { soundManager } from '../utils/sound';
 import { TokenPiece } from './TokenPiece';
 
 interface SetupScreenProps {
@@ -31,6 +32,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
   const addPlayer = () => {
     if (players.length >= 6) return;
+    soundManager.playUiTick();
     const usedTokens = new Set(players.map((p) => p.tokenId));
     const nextToken = ZAMBIA_TOKENS.find((t) => !usedTokens.has(t.id)) ?? ZAMBIA_TOKENS[0];
     const idx = players.length;
@@ -42,6 +44,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
   const removePlayer = (index: number) => {
     if (players.length <= 2) return;
+    soundManager.playUiTick();
     setPlayers(players.filter((_, i) => i !== index));
   };
 
@@ -50,42 +53,53 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   };
 
   const cycleToken = (index: number) => {
+    soundManager.playUiTick();
     const currentIdx = ZAMBIA_TOKENS.findIndex((t) => t.id === players[index].tokenId);
     const nextToken = ZAMBIA_TOKENS[(currentIdx + 1) % ZAMBIA_TOKENS.length];
     updatePlayer(index, { tokenId: nextToken.id });
   };
 
   return (
-    <div className="min-h-screen bg-[#dfeadd] flex flex-col items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-2xl bg-[#f7faf6] border-2 border-neutral-900 rounded-xl shadow-[6px_6px_0px_#1a1a1a] overflow-hidden">
-        {/* Classic Monopoly Banner Header */}
-        <div className="bg-[#cde6d0] border-b-2 border-neutral-900 px-6 py-6 text-center">
-          <div className="inline-block bg-[#c62828] border-2 border-neutral-900 px-6 py-2.5 shadow-[3px_3px_0px_#1a1a1a] -rotate-1">
-            <h1 className="text-2xl sm:text-3xl font-black tracking-wider text-white uppercase">
-              Zambia Monopoly
-            </h1>
-          </div>
-          <p className="mt-3 text-sm font-medium text-neutral-800">
-            All 10 Provinces • 4 International &amp; Domestic Airports • ZESCO &amp; Kafubu Water
+    <div className="min-h-screen mukwa-table-bg flex flex-col items-center justify-center p-4 sm:p-6">
+      <div className="w-full max-w-2xl bg-[#241912] border border-[#c87d44]/30 rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.65)] overflow-hidden animate-sheet-rise">
+        {/* Engraved Tabletop Header */}
+        <div className="linen-center border-b border-[#3a2b20] px-6 py-7 text-center relative">
+          <div className="absolute inset-2.5 border border-[#8c6b48]/25 pointer-events-none rounded-lg" />
+          <p className="text-xs font-medium tracking-[0.2em] text-[#6b523b] mb-2">
+            Ten Provinces · Kwacha Edition
           </p>
-          <p className="text-xs text-neutral-600 mt-0.5">
-            Kwacha Edition (10x Scale) — Start with {formatKwacha(STARTING_CASH)}, pass GO for K2,000
+          <div className="inline-block bg-[#942622] border border-[#4a1210] px-7 py-2 shadow-[0_6px_18px_rgba(35,18,10,0.28)] rounded-[3px]">
+            <div className="border border-[#e6be8a]/50 px-3 py-0.5">
+              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.06em] text-[#faf4ea]">
+                Zambia Monopoly
+              </h1>
+            </div>
+          </div>
+          <p className="mt-3 text-xs sm:text-sm text-[#4a392a]">
+            All 10 Provinces · 4 Airports · ZESCO &amp; Kafubu Water · Start with{' '}
+            <span className="font-mono-num font-semibold text-[#1f1610]">{formatKwacha(STARTING_CASH)}</span>
           </p>
         </div>
 
         <div className="p-5 sm:p-6 space-y-6">
           {hasSavedGame && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-3 bg-emerald-50 border-2 border-emerald-700 rounded-lg p-3.5">
+            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-[#1d2e23] border border-[#3d7052]/55 rounded-xl p-3.5">
               <div>
-                <p className="text-sm font-bold text-emerald-950">Saved game found</p>
-                <p className="text-xs text-emerald-800">Pick up right where you left off in Zambia Monopoly.</p>
+                <p className="text-sm font-semibold text-[#eaf5ee]">Saved match available</p>
+                <p className="text-xs text-[#a9c7b4] mt-0.5">
+                  Continue your last Zambia Monopoly board right where you stopped.
+                </p>
               </div>
               <button
-                onClick={onResumeGame}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold rounded-md border border-neutral-900 cursor-pointer transition"
+                onClick={() => {
+                  soundManager.unlock();
+                  soundManager.playUiTick();
+                  onResumeGame();
+                }}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#236b44] hover:bg-[#2a7d50] text-[#f5efe6] text-xs font-semibold rounded-lg border border-[#6ed198]/25 cursor-pointer transition-colors"
               >
-                <RotateCcw className="w-4 h-4" />
-                Resume Game
+                <RotateCcw className="w-4 h-4" strokeWidth={1.6} />
+                Resume match
               </button>
             </div>
           )}
@@ -93,130 +107,146 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
           {/* Players Setup */}
           <div>
             <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-black uppercase tracking-wide text-neutral-800">
-                Players ({players.length}/6)
+              <h2 className="text-sm font-medium text-[#e8d9c8]">
+                Players <span className="font-mono-num text-[#a69584]">({players.length}/6)</span>
               </h2>
               {players.length < 6 && (
                 <button
                   onClick={addPlayer}
-                  className="inline-flex items-center gap-1 text-xs font-bold px-2.5 py-1.5 bg-white hover:bg-neutral-100 border border-neutral-900 rounded cursor-pointer"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 bg-[#2f2118] hover:bg-[#3a291e] text-[#f5efe6] border border-[#f5efe6]/12 rounded-lg cursor-pointer transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" /> Add Player
+                  <Plus className="w-3.5 h-3.5 text-[#d98a4e]" strokeWidth={1.7} /> Add player
                 </button>
               )}
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               {players.map((p, idx) => {
                 const token = ZAMBIA_TOKENS.find((t) => t.id === p.tokenId) ?? ZAMBIA_TOKENS[0];
                 return (
                   <div
                     key={idx}
-                    className="flex items-center gap-2 sm:gap-3 bg-white border border-neutral-300 rounded-lg p-2"
+                    className="flex items-center gap-2.5 bg-[#1b130e] border border-[#f5efe6]/10 rounded-xl p-2"
                   >
                     <button
                       type="button"
                       onClick={() => cycleToken(idx)}
-                      title={`Click to change figurine (${token.name})`}
-                      className="w-11 h-11 shrink-0 rounded-lg border-2 border-neutral-900 flex items-center justify-center p-1 cursor-pointer hover:scale-105 transition"
-                      style={{ backgroundColor: `${token.color}20` }}
+                      title={`Change figurine (${token.name})`}
+                      className="w-11 h-11 shrink-0 rounded-lg border bg-[#261b14] hover:bg-[#312319] flex items-center justify-center p-1 cursor-pointer transition-colors"
+                      style={{ borderColor: `${token.color}aa` }}
                     >
-                      <TokenPiece tokenId={token.id} size="md" />
+                      <TokenPiece tokenId={token.id} size="md" ringColor={token.color} />
                     </button>
 
-                    <input
-                      type="text"
-                      value={p.name}
-                      onChange={(e) => updatePlayer(idx, { name: e.target.value })}
-                      maxLength={20}
-                      className="flex-1 min-w-0 px-2.5 py-1.5 text-sm font-semibold border border-neutral-300 rounded focus:outline-none focus:border-neutral-900"
-                      placeholder={`Player ${idx + 1}`}
-                    />
+                    <div className="flex-1 min-w-0">
+                      <input
+                        type="text"
+                        value={p.name}
+                        onChange={(e) => updatePlayer(idx, { name: e.target.value })}
+                        maxLength={20}
+                        className="w-full px-2.5 py-1.5 text-sm font-medium bg-[#241912] text-[#f5efe6] placeholder-[#827162] border border-[#f5efe6]/10 rounded-lg focus:outline-none focus:border-[#c87d44]"
+                        placeholder={`Player ${idx + 1}`}
+                      />
+                      <span className="block text-[11px] text-[#9c8c7c] mt-0.5 pl-0.5">
+                        {token.name}
+                      </span>
+                    </div>
 
                     <button
                       type="button"
-                      onClick={() => updatePlayer(idx, { isBot: !p.isBot })}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold rounded border cursor-pointer shrink-0 ${
+                      onClick={() => {
+                        soundManager.playUiTick();
+                        updatePlayer(idx, { isBot: !p.isBot });
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer shrink-0 transition-colors ${
                         p.isBot
-                          ? 'bg-amber-50 border-amber-600 text-amber-900'
-                          : 'bg-emerald-50 border-emerald-700 text-emerald-900'
+                          ? 'bg-[#2c2015] border-[#c87d44]/40 text-[#e8be8c]'
+                          : 'bg-[#192b21] border-[#3d7052]/50 text-[#9be0b7]'
                       }`}
                     >
-                      {p.isBot ? <Bot className="w-3.5 h-3.5" /> : <User className="w-3.5 h-3.5" />}
-                      {p.isBot ? 'AI Bot' : 'Human'}
+                      {p.isBot ? <Bot className="w-3.5 h-3.5" strokeWidth={1.6} /> : <User className="w-3.5 h-3.5" strokeWidth={1.6} />}
+                      {p.isBot ? 'AI' : 'Human'}
                     </button>
 
                     <button
                       type="button"
                       onClick={() => removePlayer(idx)}
                       disabled={players.length <= 2}
-                      className="p-1.5 text-neutral-400 hover:text-red-600 disabled:opacity-30 cursor-pointer"
+                      className="p-1.5 text-[#8a7a6a] hover:text-[#e87c74] disabled:opacity-25 cursor-pointer transition-colors"
                       aria-label="Remove player"
                     >
-                      <Trash2 className="w-4 h-4" />
+                      <Trash2 className="w-4 h-4" strokeWidth={1.6} />
                     </button>
                   </div>
                 );
               })}
             </div>
-            <p className="text-[11px] text-neutral-500 mt-1.5">
-              Tip: Tap any 3D figurine to cycle through Fish Eagle, Copper Ingot, Ngoma Drum, Safari 4x4, Zambezi Boat &amp; Proflight Jet.
+            <p className="text-xs text-[#9a8a7a] mt-2">
+              Select any figurine to cycle through Fish Eagle, Copper Ingot, Ngoma Drum, Safari 4x4, Zambezi Boat, and Proflight Jet.
             </p>
           </div>
 
           {/* House Rules */}
           <div>
-            <h2 className="text-sm font-black uppercase tracking-wide text-neutral-800 mb-2.5">
-              Optional House Rules
-            </h2>
+            <h2 className="text-sm font-medium text-[#e8d9c8] mb-2.5">Table rules</h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <label className="flex items-start gap-2 bg-white border border-neutral-300 rounded-lg p-3 cursor-pointer hover:border-neutral-900">
+              <label className="flex items-start gap-2.5 bg-[#1b130e] border border-[#f5efe6]/10 hover:border-[#c87d44]/45 rounded-xl p-3 cursor-pointer transition-colors">
                 <input
                   type="checkbox"
                   checked={rules.freeParkingJackpot}
                   onChange={(e) => setRules({ ...rules, freeParkingJackpot: e.target.checked })}
-                  className="mt-0.5 accent-emerald-700"
+                  className="mt-0.5 accent-[#c87d44]"
                 />
                 <div>
-                  <span className="block text-xs font-bold text-neutral-900">Free Parking Pot</span>
-                  <span className="block text-[11px] text-neutral-600">Taxes &amp; fines go to Free Parking.</span>
+                  <span className="block text-xs font-medium text-[#f5efe6]">Free Parking pot</span>
+                  <span className="block text-[11px] text-[#9c8c7c] mt-0.5">
+                    Taxes and fines collect in Free Parking.
+                  </span>
                 </div>
               </label>
 
-              <label className="flex items-start gap-2 bg-white border border-neutral-300 rounded-lg p-3 cursor-pointer hover:border-neutral-900">
+              <label className="flex items-start gap-2.5 bg-[#1b130e] border border-[#f5efe6]/10 hover:border-[#c87d44]/45 rounded-xl p-3 cursor-pointer transition-colors">
                 <input
                   type="checkbox"
                   checked={rules.exactGoBonus}
                   onChange={(e) => setRules({ ...rules, exactGoBonus: e.target.checked })}
-                  className="mt-0.5 accent-emerald-700"
+                  className="mt-0.5 accent-[#c87d44]"
                 />
                 <div>
-                  <span className="block text-xs font-bold text-neutral-900">K4,000 on Exact GO</span>
-                  <span className="block text-[11px] text-neutral-600">Double salary when landing right on GO.</span>
+                  <span className="block text-xs font-medium text-[#f5efe6]">K4,000 exact GO</span>
+                  <span className="block text-[11px] text-[#9c8c7c] mt-0.5">
+                    Double salary for landing right on GO.
+                  </span>
                 </div>
               </label>
 
-              <label className="flex items-start gap-2 bg-white border border-neutral-300 rounded-lg p-3 cursor-pointer hover:border-neutral-900">
+              <label className="flex items-start gap-2.5 bg-[#1b130e] border border-[#f5efe6]/10 hover:border-[#c87d44]/45 rounded-xl p-3 cursor-pointer transition-colors">
                 <input
                   type="checkbox"
                   checked={rules.fastStart}
                   onChange={(e) => setRules({ ...rules, fastStart: e.target.checked })}
-                  className="mt-0.5 accent-emerald-700"
+                  className="mt-0.5 accent-[#c87d44]"
                 />
                 <div>
-                  <span className="block text-xs font-bold text-neutral-900">Fast Start</span>
-                  <span className="block text-[11px] text-neutral-600">Each player starts with 2 random towns.</span>
+                  <span className="block text-xs font-medium text-[#f5efe6]">Fast start</span>
+                  <span className="block text-[11px] text-[#9c8c7c] mt-0.5">
+                    Each player begins with two random towns.
+                  </span>
                 </div>
               </label>
             </div>
           </div>
 
           <button
-            onClick={() => onStartGame(players, rules)}
-            className="w-full py-3.5 bg-[#1f6f43] hover:bg-[#175734] text-white font-black text-base uppercase tracking-wider rounded-lg border-2 border-neutral-900 shadow-[3px_3px_0px_#1a1a1a] active:translate-y-0.5 flex items-center justify-center gap-2 cursor-pointer transition"
+            onClick={() => {
+              soundManager.unlock();
+              soundManager.playUiTick();
+              onStartGame(players, rules);
+            }}
+            className="w-full py-3.5 bg-[#c47438] hover:bg-[#d48244] active:scale-[0.99] text-[#170f0a] font-semibold text-sm tracking-wide rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.4)] flex items-center justify-center gap-2 cursor-pointer transition-[background-color,transform] duration-150"
           >
-            <Play className="w-5 h-5 fill-current" />
-            Start New Zambia Monopoly Game
+            <Play className="w-4 h-4 fill-current" />
+            Deal board &amp; start game
           </button>
         </div>
       </div>

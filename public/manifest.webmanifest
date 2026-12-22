@@ -4,8 +4,8 @@
   "description": "Classic Monopoly set across all 10 provinces of Zambia in Zambian Kwacha (K).",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#e8eee6",
-  "theme_color": "#1f6f43",
+  "background_color": "#1b130e",
+  "theme_color": "#1e1510",
   "icons": [
     {
       "src": "/icon.svg",
