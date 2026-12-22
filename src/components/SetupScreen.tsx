@@ -60,28 +60,28 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   };
 
   return (
-    <div className="min-h-screen mukwa-table-bg flex flex-col items-center justify-center p-4 sm:p-6">
+    <div className="min-h-screen mukwa-table-bg flex flex-col items-center justify-center p-3 sm:p-6">
       <div className="w-full max-w-2xl bg-[#241912] border border-[#c87d44]/30 rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.65)] overflow-hidden animate-sheet-rise">
         {/* Engraved Tabletop Header */}
-        <div className="linen-center border-b border-[#3a2b20] px-6 py-7 text-center relative">
-          <div className="absolute inset-2.5 border border-[#8c6b48]/25 pointer-events-none rounded-lg" />
-          <p className="text-xs font-medium tracking-[0.2em] text-[#6b523b] mb-2">
+        <div className="linen-center border-b border-[#3a2b20] px-5 py-4 sm:py-6 text-center relative">
+          <div className="absolute inset-2 border border-[#8c6b48]/25 pointer-events-none rounded-lg" />
+          <p className="text-[11px] font-medium tracking-[0.2em] text-[#6b523b] mb-1.5">
             Ten Provinces · Kwacha Edition
           </p>
-          <div className="inline-block bg-[#942622] border border-[#4a1210] px-7 py-2 shadow-[0_6px_18px_rgba(35,18,10,0.28)] rounded-[3px]">
-            <div className="border border-[#e6be8a]/50 px-3 py-0.5">
-              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.06em] text-[#faf4ea]">
+          <div className="inline-block bg-[#942622] border border-[#4a1210] px-6 py-1.5 shadow-[0_6px_18px_rgba(35,18,10,0.28)] rounded-[3px]">
+            <div className="border border-[#e6be8a]/50 px-2.5 py-0.5">
+              <h1 className="font-display text-xl sm:text-3xl font-bold tracking-[0.06em] text-[#faf4ea]">
                 Zambia Monopoly
               </h1>
             </div>
           </div>
-          <p className="mt-3 text-xs sm:text-sm text-[#4a392a]">
+          <p className="mt-2 text-xs sm:text-sm text-[#4a392a]">
             All 10 Provinces · 4 Airports · ZESCO &amp; Kafubu Water · Start with{' '}
             <span className="font-mono-num font-semibold text-[#1f1610]">{formatKwacha(STARTING_CASH)}</span>
           </p>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-6">
+        <div className="p-4 sm:p-6 space-y-5">
           {hasSavedGame && (
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-[#1d2e23] border border-[#3d7052]/55 rounded-xl p-3.5">
               <div>

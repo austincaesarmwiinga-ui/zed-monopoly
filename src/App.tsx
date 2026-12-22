@@ -8,8 +8,11 @@ import {
   Handshake,
   KeyRound,
   Landmark,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   Settings,
+  Smartphone,
   Volume2,
   VolumeX,
   X,
@@ -48,7 +51,39 @@ import { clearSavedGameState, loadGameState, saveGameState } from './utils/stora
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 
+function useViewportLayout() {
+  const getLayout = () => {
+    if (typeof window === 'undefined') {
+      return { isPhoneLandscape: false, isPhonePortrait: false };
+    }
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    return {
+      isPhoneLandscape: w > h && h <= 540,
+      isPhonePortrait: h >= w && w < 640,
+    };
+  };
+
+  const [layout, setLayout] = useState(getLayout);
+
+  useEffect(() => {
+    const onResize = () => setLayout(getLayout());
+    window.addEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
+  }, []);
+
+  return layout;
+}
+
 export function App() {
+  const { isPhoneLandscape, isPhonePortrait } = useViewportLayout();
+  const [dismissRotatePrompt, setDismissRotatePrompt] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
   const [gameState, setGameState] = useState<GameState | null>(null);
   const [hasSavedGame, setHasSavedGame] = useState<boolean>(() => Boolean(loadGameState()));
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => soundManager.sfxEnabled);
@@ -81,6 +116,32 @@ export function App() {
     speedRef.current = speedMultiplier;
   }, [speedMultiplier]);
 
+  // Track browser fullscreen state
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    soundManager.playUiTick();
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+        const orient = screen.orientation as ScreenOrientation & {
+          lock?: (orientation: string) => Promise<void>;
+        };
+        if (orient?.lock) {
+          await orient.lock('landscape').catch(() => {});
+        }
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch {
+      // Fullscreen or orientation lock not supported on this browser (e.g., iOS Safari)
+    }
+  };
+
   // Auto-save game state
   useEffect(() => {
     if (gameState) {
@@ -107,7 +168,7 @@ export function App() {
     }
   }, [gameState?.phase, gameState?.currentPlayerIndex, gameState?.turnNumber]);
 
-  // Play distinct organic acoustic foley on engine events (including smart rent earned vs paid)
+  // Play distinct organic acoustic foley on engine events
   useEffect(() => {
     if (!gameState?.lastEvent) return;
     const ev = gameState.lastEvent.type;
@@ -177,8 +238,8 @@ export function App() {
   /**
    * Unhurried Tabletop Roll Choreography:
    *  1. Real physics 3D ivory dice tumble (~1.20s at 1x)
-   *  2. Unhurried settled pip-read linger (~1.10s at 1x, zero math badge)
-   *  3. Smooth 1.22x zoom & 7° board tilt onto starting space, then weighted 340ms hops
+   *  2. Post-roll 1.38x face-on dice pop (~1.10s at 1x, "Double" only on doubles)
+   *  3. Crisp native-resolution 1.0x zoom & 6° tilt onto starting space, then weighted 340ms hops
    *  4. Quiet +K2,000 GO slip when crossing Space 0
    *  5. Firm landing beat (~0.56s) -> smooth zoom back to full board -> commit state
    */
@@ -204,7 +265,7 @@ export function App() {
     await wait(Math.round(1200 / spd));
     if (animSessionRef.current !== sessionId) return;
 
-    // 2. Comfortable 1.1s pause to read the pips directly off the 3D dice
+    // 2. Pop face-on & hold ~1.1s so the rolled pips are unmistakable
     setDiceOverlay({ values: [d1, d2], phase: 'settled', rollKey });
     await wait(Math.round(1100 / spd));
     if (animSessionRef.current !== sessionId) return;
@@ -217,7 +278,7 @@ export function App() {
       player.inJail && !isDoubles && player.jailTurns >= 2 && player.cash < JAIL_BAIL;
 
     if (!staysInJail && !tripleDoublesJail && !forcedJailCantAfford) {
-      // 3. Smooth zoom-in + 7° tilt & unhurried weighted 340ms hops
+      // 3. Crisp zoom-in + 6° tilt & unhurried weighted 340ms hops
       const hopMs = Math.round(340 / spd);
       let currentPos = player.position;
 
@@ -360,11 +421,12 @@ export function App() {
     soundManager.unlock();
     const saved = loadGameState();
     if (saved) {
-      // Refresh saved token definitions so resumed games get the new non-board player colors
       const migrated: GameState = {
         ...saved,
         players: saved.players.map((p, idx) => {
-          const fresh = ZAMBIA_TOKENS.find((t) => t.id === p.token.id) ?? ZAMBIA_TOKENS[idx % ZAMBIA_TOKENS.length];
+          const fresh =
+            ZAMBIA_TOKENS.find((t) => t.id === p.token.id) ??
+            ZAMBIA_TOKENS[idx % ZAMBIA_TOKENS.length];
           return { ...p, token: fresh };
         }),
       };
@@ -420,11 +482,13 @@ export function App() {
             ? '#6ca2d9'
             : '#a89684';
 
+  const showRotateOverlay = isPhonePortrait && !dismissRotatePrompt;
+
   return (
     <div className="h-dvh w-screen overflow-hidden mukwa-table-bg relative flex flex-col landscape:flex-row items-center justify-between">
-      {/* ================= PORTRAIT TOP BAR (Plaques + Quick Audio/Speed + Log) ================= */}
-      <div className="flex landscape:hidden flex-col w-full px-2.5 pt-2 pb-1 gap-1.5 z-20 shrink-0">
-        <div className="flex items-center justify-between gap-1.5">
+      {/* ================= PORTRAIT TOP BAR (Compact fallback when portrait bypassed) ================= */}
+      <div className="flex landscape:hidden flex-col w-full px-2 pt-1.5 pb-0.5 gap-1 z-20 shrink-0">
+        <div className="flex items-center justify-between gap-1">
           <div className="flex items-center gap-1 shrink-0">
             <button
               onClick={() => {
@@ -491,7 +555,7 @@ export function App() {
           <button
             type="button"
             onClick={() => setShowLogDrawer(true)}
-            className="w-full flex items-center gap-2 px-3 py-1 rounded-lg bg-[#1b120d]/90 border border-[#f5efe6]/8 text-left cursor-pointer"
+            className="w-full flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#1b120d]/90 border border-[#f5efe6]/8 text-left cursor-pointer"
           >
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
@@ -505,37 +569,49 @@ export function App() {
         )}
       </div>
 
-      {/* ================= LANDSCAPE LEFT RAIL (Quiet Mukwa Controls + Primary CTA) ================= */}
-      <div className="hidden landscape:flex flex-col justify-between items-stretch h-full py-3.5 pl-3.5 pr-1.5 z-20 shrink-0 w-[164px] sm:w-[184px]">
-        <div className="space-y-2">
-          {/* Quick Utility Row: Menu, Drums, SFX, Speed */}
-          <div className="flex items-center gap-1.5">
+      {/* ================= LANDSCAPE LEFT RAIL (Adaptive: Slim for Phones, Spacious for Desktop) ================= */}
+      <div
+        className={`hidden landscape:flex flex-col justify-between items-stretch h-full z-20 shrink-0 safe-pad-left ${
+          isPhoneLandscape
+            ? 'w-[154px] py-2 pr-1 gap-1.5'
+            : 'w-[184px] py-3.5 pl-3.5 pr-1.5 gap-2'
+        }`}
+      >
+        <div className={isPhoneLandscape ? 'space-y-1.5' : 'space-y-2'}>
+          {/* Quick Utility Row: Menu, Drums, SFX, Fullscreen, Speed */}
+          <div className="flex items-center gap-1 flex-wrap">
             <button
               onClick={() => {
                 soundManager.playUiTick();
                 setShowSettings(true);
               }}
-              className="w-9 h-9 rounded-lg bg-[#241912] hover:bg-[#302218] border border-[#f5efe6]/12 text-[#e8d9c8] flex items-center justify-center cursor-pointer transition-colors"
+              className={`${
+                isPhoneLandscape ? 'w-7 h-7' : 'w-8.5 h-8.5'
+              } rounded-lg bg-[#241912] hover:bg-[#302218] border border-[#f5efe6]/12 text-[#e8d9c8] flex items-center justify-center cursor-pointer transition-colors`}
               title="Game Menu"
             >
-              <Settings className="w-4 h-4" strokeWidth={1.6} />
+              <Settings className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
             </button>
 
             <button
               onClick={toggleDrums}
-              className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+              className={`${
+                isPhoneLandscape ? 'w-7 h-7' : 'w-8.5 h-8.5'
+              } rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
                 drumsEnabled
                   ? 'bg-[#2e2017] border-[#c87d44]/55 text-[#e6be8a]'
                   : 'bg-[#1c130e] border-[#f5efe6]/10 text-[#7c6d5f] hover:text-[#b8a999]'
               }`}
               title={drumsEnabled ? 'Background drums on' : 'Background drums off'}
             >
-              <Drum className="w-4 h-4" strokeWidth={1.6} />
+              <Drum className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
             </button>
 
             <button
               onClick={toggleSfx}
-              className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+              className={`${
+                isPhoneLandscape ? 'w-7 h-7' : 'w-8.5 h-8.5'
+              } rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
                 sfxEnabled
                   ? 'bg-[#241912] border-[#f5efe6]/12 text-[#e8d9c8]'
                   : 'bg-[#1c130e] border-[#f5efe6]/10 text-[#7c6d5f]'
@@ -543,38 +619,56 @@ export function App() {
               title={sfxEnabled ? 'Sound effects on' : 'Sound effects muted'}
             >
               {sfxEnabled ? (
-                <Volume2 className="w-4 h-4" strokeWidth={1.6} />
+                <Volume2 className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
               ) : (
-                <VolumeX className="w-4 h-4" strokeWidth={1.6} />
+                <VolumeX className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
+              )}
+            </button>
+
+            <button
+              onClick={toggleFullscreen}
+              className={`${
+                isPhoneLandscape ? 'w-7 h-7' : 'w-8.5 h-8.5'
+              } rounded-lg bg-[#241912] hover:bg-[#302218] border border-[#f5efe6]/12 text-[#e8d9c8] flex items-center justify-center cursor-pointer transition-colors`}
+              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen tabletop'}
+            >
+              {isFullscreen ? (
+                <Minimize2 className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
+              ) : (
+                <Maximize2 className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
               )}
             </button>
 
             <button
               onClick={() => setSpeedMultiplier((s) => (s === 1 ? 2 : 1))}
-              className={`h-9 px-2.5 rounded-lg font-mono-num text-xs font-semibold flex items-center gap-1 border cursor-pointer transition-colors ${
+              className={`${
+                isPhoneLandscape ? 'h-7 px-1.5 text-[10px]' : 'h-8.5 px-2 text-xs'
+              } rounded-lg font-mono-num font-semibold flex items-center gap-0.5 border cursor-pointer transition-colors ${
                 speedMultiplier === 2
                   ? 'bg-[#c47438] text-[#170f0a] border-[#d48244]'
                   : 'bg-[#241912] hover:bg-[#302218] text-[#e8d9c8] border-[#f5efe6]/12'
               }`}
               title="Toggle 1x / 2x speed"
             >
-              <FastForward className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <FastForward className="w-3 h-3" strokeWidth={1.6} />
               {speedMultiplier}x
             </button>
           </div>
 
-          {/* Tabletop Actions */}
-          <div className="pt-1 space-y-1.5">
+          {/* Tabletop Actions — always full-width stacked so labels never truncate */}
+          <div className={isPhoneLandscape ? 'space-y-1' : 'pt-1 space-y-1.5'}>
             <button
               onClick={() => {
                 soundManager.playUiTick();
                 setShowTrade(true);
               }}
               disabled={!canOpenSideTools || gameState.phase === 'DEBT'}
-              className="w-full flex items-center gap-2.5 bg-[#241912] hover:bg-[#302218] disabled:opacity-40 text-[#f5efe6] px-3 py-2 rounded-lg border border-[#f5efe6]/10 cursor-pointer transition-colors"
+              className={`w-full flex items-center justify-start ${
+                isPhoneLandscape ? 'gap-2 px-2.5 py-1.5 text-[11px]' : 'gap-2.5 px-3 py-2 text-xs'
+              } bg-[#241912] hover:bg-[#302218] disabled:opacity-40 text-[#f5efe6] rounded-lg border border-[#f5efe6]/10 cursor-pointer transition-colors`}
             >
-              <Handshake className="w-4 h-4 text-[#d98a4e] shrink-0" strokeWidth={1.6} />
-              <span className="text-xs font-medium">Trade</span>
+              <Handshake className="w-3.5 h-3.5 text-[#d98a4e] shrink-0" strokeWidth={1.6} />
+              <span className="font-medium">Trade</span>
             </button>
 
             <button
@@ -583,46 +677,74 @@ export function App() {
                 setShowProperties(true);
               }}
               disabled={!canOpenSideTools}
-              className="w-full flex items-center gap-2.5 bg-[#241912] hover:bg-[#302218] disabled:opacity-40 text-[#f5efe6] px-3 py-2 rounded-lg border border-[#f5efe6]/10 cursor-pointer transition-colors"
+              className={`w-full flex items-center justify-start ${
+                isPhoneLandscape ? 'gap-2 px-2.5 py-1.5 text-[11px]' : 'gap-2.5 px-3 py-2 text-xs'
+              } bg-[#241912] hover:bg-[#302218] disabled:opacity-40 text-[#f5efe6] rounded-lg border border-[#f5efe6]/10 cursor-pointer transition-colors`}
             >
-              <Landmark className="w-4 h-4 text-[#d98a4e] shrink-0" strokeWidth={1.6} />
-              <span className="text-xs font-medium">Portfolio</span>
+              <Landmark className="w-3.5 h-3.5 text-[#d98a4e] shrink-0" strokeWidth={1.6} />
+              <span className="font-medium">Deeds</span>
             </button>
           </div>
+
+          {/* Phone-Landscape Compact Latest Event Box (replaces top ticker so board fills ~88dvh!) */}
+          {isPhoneLandscape && latestLog && (
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.playUiTick();
+                setShowLogDrawer(true);
+              }}
+              className="w-full text-left px-2 py-1.5 rounded-lg bg-[#1b120d]/90 border border-[#f5efe6]/10 cursor-pointer"
+              title="Open match log"
+            >
+              <div className="flex items-center gap-1 mb-0.5">
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: tickerDotColor }}
+                />
+                <span className="font-mono-num text-[9px] text-[#9c8c7c]">Turn {latestLog.turn}</span>
+              </div>
+              <p className="text-[10px] text-[#dfd1c1] leading-snug line-clamp-2">
+                {latestLog.text}
+              </p>
+            </button>
+          )}
         </div>
 
-        {/* Bottom-Left Turn Status & Grounded Primary Action */}
-        <div className="space-y-2">
-          <div className="px-2.5 py-2 rounded-lg bg-[#1b120d]/85 border border-[#f5efe6]/8">
-            <div className="flex items-center gap-1.5">
-              <span
-                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/30"
-                style={{ backgroundColor: currentPlayer.token.color }}
-              />
-              <span className="text-xs font-medium text-[#f5efe6] truncate">
-                {isHumanTurn ? 'Your turn' : `${currentPlayer.name}`}
-              </span>
+        {/* Bottom-Left Turn Status & Primary Action */}
+        <div className={isPhoneLandscape ? 'space-y-1.5' : 'space-y-2'}>
+          {!isPhoneLandscape && (
+            <div className="px-2.5 py-2 rounded-lg bg-[#1b120d]/85 border border-[#f5efe6]/8">
+              <div className="flex items-center gap-1.5">
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/30"
+                  style={{ backgroundColor: currentPlayer.token.color }}
+                />
+                <span className="text-xs font-medium text-[#f5efe6] truncate">
+                  {isHumanTurn ? 'Your turn' : `${currentPlayer.name}`}
+                </span>
+              </div>
+              <p className="text-[11px] text-[#9c8c7c] mt-0.5 font-mono-num">
+                Turn {gameState.turnNumber}
+              </p>
             </div>
-            <p className="text-[11px] text-[#9c8c7c] mt-0.5 font-mono-num">
-              Turn {gameState.turnNumber}
-            </p>
-          </div>
+          )}
 
           {isHumanTurn && !isAnimatingRoll && gameState.phase === 'ROLL' && currentPlayer.inJail && (
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1">
               <button
                 onClick={() => setGameState((prev) => (prev ? payJailBail(prev) : prev))}
                 disabled={currentPlayer.cash < JAIL_BAIL}
-                className="w-full py-2 px-3 rounded-lg bg-[#332318] hover:bg-[#422d1f] disabled:opacity-35 text-[#e8be8c] border border-[#c87d44]/40 font-medium text-xs cursor-pointer transition-colors"
+                className="w-full py-1.5 px-2.5 rounded-lg bg-[#332318] hover:bg-[#422d1f] disabled:opacity-35 text-[#e8be8c] border border-[#c87d44]/40 font-medium text-[11px] cursor-pointer transition-colors"
               >
-                Pay bail · <span className="font-mono-num">{formatKwacha(JAIL_BAIL)}</span>
+                Bail · <span className="font-mono-num">{formatKwacha(JAIL_BAIL)}</span>
               </button>
               {currentPlayer.getOutOfJailCards > 0 && (
                 <button
                   onClick={() => setGameState((prev) => (prev ? useJailCard(prev) : prev))}
-                  className="w-full py-2 px-3 rounded-lg bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] font-medium text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  className="w-full py-1.5 px-2.5 rounded-lg bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] font-medium text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-colors"
                 >
-                  <KeyRound className="w-3.5 h-3.5" strokeWidth={1.6} /> Use jail card
+                  <KeyRound className="w-3 h-3" strokeWidth={1.6} /> Jail card
                 </button>
               )}
             </div>
@@ -632,7 +754,9 @@ export function App() {
             <button
               onClick={handleHumanRoll}
               disabled={isAnimatingRoll}
-              className="w-full py-3 px-4 rounded-xl bg-[#c47438] hover:bg-[#d48244] active:scale-[0.98] disabled:opacity-55 text-[#170f0a] font-semibold text-sm flex items-center justify-center gap-2 shadow-[0_8px_22px_rgba(0,0,0,0.45)] cursor-pointer transition-[background-color,transform] duration-150"
+              className={`w-full ${
+                isPhoneLandscape ? 'py-2.5 px-3 text-xs' : 'py-3 px-4 text-sm'
+              } rounded-xl bg-[#c47438] hover:bg-[#d48244] active:scale-[0.98] disabled:opacity-55 text-[#170f0a] font-semibold flex items-center justify-center gap-1.5 shadow-[0_8px_22px_rgba(0,0,0,0.45)] cursor-pointer transition-[background-color,transform] duration-150`}
             >
               <Dices className="w-4 h-4" strokeWidth={1.8} />
               {isAnimatingRoll ? 'Rolling...' : 'Roll dice'}
@@ -645,18 +769,30 @@ export function App() {
                 soundManager.playUiTick();
                 setGameState((prev) => (prev ? endTurn(prev) : prev));
               }}
-              className="w-full py-3 px-4 rounded-xl bg-[#236b44] hover:bg-[#2a7d50] active:scale-[0.98] text-[#faf4ea] font-semibold text-sm shadow-[0_8px_22px_rgba(0,0,0,0.45)] cursor-pointer transition-[background-color,transform] duration-150"
+              className={`w-full ${
+                isPhoneLandscape ? 'py-2.5 px-3 text-xs' : 'py-3 px-4 text-sm'
+              } rounded-xl bg-[#236b44] hover:bg-[#2a7d50] active:scale-[0.98] text-[#faf4ea] font-semibold shadow-[0_8px_22px_rgba(0,0,0,0.45)] cursor-pointer transition-[background-color,transform] duration-150`}
             >
               {gameState.rolledDoubles && !currentPlayer.inJail ? 'Roll again' : 'End turn'}
             </button>
           )}
+
+          {isPhoneLandscape && !isHumanTurn && (
+            <div className="px-2.5 py-2 rounded-lg bg-[#1b120d]/90 border border-[#f5efe6]/10 text-center text-[11px] text-[#d6c6b6] truncate">
+              {currentPlayer.name}&apos;s turn
+            </div>
+          )}
         </div>
       </div>
 
-      {/* ================= CENTER BOARD (WITH ROOM FOR OUTER-BLEED FLAGS & ZOOM-TILT) ================= */}
-      <div className="flex-1 min-w-0 min-h-0 flex flex-col items-center justify-center px-5 py-3 sm:px-6 sm:py-3.5 gap-5 overflow-visible">
-        {/* Quiet 1-line Tabletop Event Ticker (Landscape) */}
-        {latestLog && (
+      {/* ================= CENTER BOARD (MAX-HEIGHT ON PHONE LANDSCAPE) ================= */}
+      <div
+        className={`flex-1 min-w-0 min-h-0 flex flex-col items-center justify-center overflow-visible ${
+          isPhoneLandscape ? 'px-3 py-1' : 'px-4 py-2 sm:px-6 sm:py-3.5 gap-5'
+        }`}
+      >
+        {/* Quiet 1-line Tabletop Event Ticker (Desktop Landscape only — moved to left rail on phones) */}
+        {!isPhoneLandscape && latestLog && (
           <button
             type="button"
             onClick={() => setShowLogDrawer(true)}
@@ -674,7 +810,7 @@ export function App() {
           </button>
         )}
 
-        <div className="w-[min(84vw,57dvh)] landscape:w-[min(77dvh,calc(100vw-425px))] aspect-square flex items-center justify-center overflow-visible">
+        <div className="board-slot aspect-square flex items-center justify-center overflow-visible">
           <Board
             state={gameState}
             diceOverlay={diceOverlay}
@@ -694,17 +830,32 @@ export function App() {
         </div>
       </div>
 
-      {/* ================= LANDSCAPE RIGHT RAIL (Player Plaques + Log Trigger) ================= */}
-      <div className="hidden landscape:flex flex-col justify-center items-stretch gap-3 h-full py-3.5 pr-4 pl-1.5 z-20 shrink-0 w-[184px] sm:w-[204px] relative">
-        {gameState.players.map((p, idx) => (
-          <PlayerHudCard
-            key={p.id}
-            player={p}
-            state={gameState}
-            isActive={idx === gameState.currentPlayerIndex}
-            cashDelta={cashDeltas[p.id]?.amount}
-          />
-        ))}
+      {/* ================= LANDSCAPE RIGHT RAIL (Slim Scrollable Plaques on Phone, Full on Desktop) ================= */}
+      <div
+        className={`hidden landscape:flex flex-col justify-center items-stretch h-full z-20 shrink-0 relative safe-pad-right ${
+          isPhoneLandscape
+            ? 'w-[164px] py-2 pl-1 pr-2 gap-1.5'
+            : 'w-[196px] sm:w-[208px] py-3.5 pr-4 pl-1.5 gap-3'
+        }`}
+      >
+        <div
+          className={`flex flex-col ${
+            isPhoneLandscape
+              ? 'gap-1.5 overflow-y-auto thin-scroll max-h-[calc(100dvh-42px)] py-1 pl-2 pr-1.5'
+              : 'gap-3'
+          }`}
+        >
+          {gameState.players.map((p, idx) => (
+            <PlayerHudCard
+              key={p.id}
+              player={p}
+              state={gameState}
+              isActive={idx === gameState.currentPlayerIndex}
+              cashDelta={cashDeltas[p.id]?.amount}
+              slim={isPhoneLandscape}
+            />
+          ))}
+        </div>
 
         <button
           onClick={() => {
@@ -712,15 +863,17 @@ export function App() {
             setShowLogDrawer(true);
           }}
           title="Open match log"
-          className="mt-1 flex items-center justify-between px-3 py-1.5 rounded-lg bg-[#1b120d]/85 hover:bg-[#241912] border border-[#f5efe6]/10 text-[11px] text-[#b8a999] hover:text-[#f5efe6] cursor-pointer transition-colors"
+          className={`flex items-center justify-between px-2.5 ${
+            isPhoneLandscape ? 'py-1 text-[10px]' : 'py-1.5 text-[11px] mt-1'
+          } rounded-lg bg-[#1b120d]/85 hover:bg-[#241912] border border-[#f5efe6]/10 text-[#b8a999] hover:text-[#f5efe6] cursor-pointer transition-colors shrink-0`}
         >
           <span>Match log</span>
           <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
         </button>
       </div>
 
-      {/* ================= PORTRAIT BOTTOM CONTROLS ================= */}
-      <div className="flex landscape:hidden w-full items-center justify-between gap-2 px-3 pb-3 pt-1 z-20 shrink-0">
+      {/* ================= PORTRAIT BOTTOM CONTROLS (Fallback) ================= */}
+      <div className="flex landscape:hidden w-full items-center justify-between gap-2 px-3 pb-2.5 pt-1 z-20 shrink-0">
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => {
@@ -728,10 +881,10 @@ export function App() {
               setShowTrade(true);
             }}
             disabled={!canOpenSideTools || gameState.phase === 'DEBT'}
-            className="w-11 h-11 rounded-xl bg-[#241912] disabled:opacity-40 text-[#d98a4e] border border-[#f5efe6]/12 flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
+            className="w-10 h-10 rounded-xl bg-[#241912] disabled:opacity-40 text-[#d98a4e] border border-[#f5efe6]/12 flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
             aria-label="Trade"
           >
-            <Handshake className="w-5 h-5" strokeWidth={1.6} />
+            <Handshake className="w-4.5 h-4.5" strokeWidth={1.6} />
           </button>
           <button
             onClick={() => {
@@ -739,10 +892,10 @@ export function App() {
               setShowProperties(true);
             }}
             disabled={!canOpenSideTools}
-            className="w-11 h-11 rounded-xl bg-[#241912] disabled:opacity-40 text-[#d98a4e] border border-[#f5efe6]/12 flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
+            className="w-10 h-10 rounded-xl bg-[#241912] disabled:opacity-40 text-[#d98a4e] border border-[#f5efe6]/12 flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
             aria-label="Portfolio"
           >
-            <Landmark className="w-5 h-5" strokeWidth={1.6} />
+            <Landmark className="w-4.5 h-4.5" strokeWidth={1.6} />
           </button>
         </div>
 
@@ -751,7 +904,7 @@ export function App() {
             <button
               onClick={() => setGameState((prev) => (prev ? payJailBail(prev) : prev))}
               disabled={currentPlayer.cash < JAIL_BAIL}
-              className="px-3 py-2.5 rounded-xl bg-[#332318] text-[#e8be8c] border border-[#c87d44]/40 font-medium text-xs cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-[#332318] text-[#e8be8c] border border-[#c87d44]/40 font-medium text-xs cursor-pointer"
             >
               Bail
             </button>
@@ -761,7 +914,7 @@ export function App() {
             <button
               onClick={handleHumanRoll}
               disabled={isAnimatingRoll}
-              className="flex-1 max-w-[210px] py-3 px-5 rounded-xl bg-[#c47438] hover:bg-[#d48244] disabled:opacity-55 text-[#170f0a] font-semibold text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-[0.98]"
+              className="flex-1 max-w-[210px] py-2.5 px-5 rounded-xl bg-[#c47438] hover:bg-[#d48244] disabled:opacity-55 text-[#170f0a] font-semibold text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-[0.98]"
             >
               <Dices className="w-4 h-4" strokeWidth={1.8} />
               {isAnimatingRoll ? 'Rolling...' : 'Roll dice'}
@@ -774,19 +927,61 @@ export function App() {
                 soundManager.playUiTick();
                 setGameState((prev) => (prev ? endTurn(prev) : prev));
               }}
-              className="flex-1 max-w-[210px] py-3 px-5 rounded-xl bg-[#236b44] text-[#faf4ea] font-semibold text-sm shadow-lg cursor-pointer active:scale-[0.98]"
+              className="flex-1 max-w-[210px] py-2.5 px-5 rounded-xl bg-[#236b44] text-[#faf4ea] font-semibold text-sm shadow-lg cursor-pointer active:scale-[0.98]"
             >
               {gameState.rolledDoubles && !currentPlayer.inJail ? 'Roll again' : 'End turn'}
             </button>
           )}
 
           {!isHumanTurn && (
-            <div className="px-4 py-2.5 rounded-xl bg-[#241912] border border-[#f5efe6]/10 text-[#d6c6b6] text-xs">
+            <div className="px-4 py-2 rounded-xl bg-[#241912] border border-[#f5efe6]/10 text-[#d6c6b6] text-xs">
               {currentPlayer.name}&apos;s turn
             </div>
           )}
         </div>
       </div>
+
+      {/* ================= SOFT PORTRAIT ROTATE PROMPT (MOBILE PHONES) ================= */}
+      {showRotateOverlay && (
+        <div className="fixed inset-0 z-50 bg-[#140d09]/92 backdrop-blur-sm flex items-center justify-center p-6">
+          <div className="w-full max-w-xs bg-[#241912] border border-[#c87d44]/40 rounded-2xl p-6 text-center shadow-2xl space-y-4 animate-sheet-rise">
+            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#1b120d] border border-[#c87d44]/40 flex items-center justify-center text-[#e6be8a]">
+              <Smartphone className="w-7 h-7 -rotate-90 transition-transform" strokeWidth={1.6} />
+            </div>
+
+            <div className="space-y-1.5">
+              <h2 className="font-display text-lg font-bold text-[#faf4ea]">
+                Rotate for full tabletop
+              </h2>
+              <p className="text-xs text-[#b8a999] leading-relaxed">
+                Turn your phone sideways to play Zambia Monopoly in full landscape view with larger towns and controls.
+              </p>
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="w-full py-2.5 px-4 rounded-xl bg-[#c47438] hover:bg-[#d48244] text-[#170f0a] font-semibold text-xs flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.8} />
+                Enter fullscreen landscape
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  soundManager.playUiTick();
+                  setDismissRotatePrompt(true);
+                }}
+                className="w-full py-2 px-4 rounded-xl bg-transparent hover:bg-[#f5efe6]/8 text-[#b8a999] hover:text-[#f5efe6] font-medium text-xs cursor-pointer transition-colors"
+              >
+                Continue in portrait
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* ================= COLLAPSIBLE MATCH LOG DRAWER ================= */}
       {showLogDrawer && (
@@ -881,6 +1076,23 @@ export function App() {
                 </span>
                 <span className={`font-mono-num text-[11px] ${sfxEnabled ? 'text-[#6ed198]' : 'text-[#8c7b6b]'}`}>
                   {sfxEnabled ? 'On' : 'Off'}
+                </span>
+              </button>
+
+              <button
+                onClick={toggleFullscreen}
+                className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  {isFullscreen ? (
+                    <Minimize2 className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
+                  ) : (
+                    <Maximize2 className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
+                  )}
+                  Fullscreen mode
+                </span>
+                <span className="font-mono-num text-[11px] text-[#e6be8a]">
+                  {isFullscreen ? 'On' : 'Off'}
                 </span>
               </button>
 

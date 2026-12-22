@@ -28,12 +28,21 @@
 
 :root {
   --die-size: 46px;
+  --flag-out: 15px;
   --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-@media (min-width: 640px) {
+@media (min-width: 640px) and (min-height: 541px) {
   :root {
     --die-size: 56px;
+    --flag-out: 22px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  :root {
+    --die-size: 40px;
+    --flag-out: 14px;
   }
 }
 
@@ -67,10 +76,56 @@
     inset 0 -2px 4px rgba(0, 0, 0, 0.55);
 }
 
-@media (min-width: 640px) {
+@media (min-width: 640px) and (min-height: 541px) {
   .board-wood-frame {
     padding: 9px;
     border-radius: 12px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .board-wood-frame {
+    padding: 4px;
+    border-radius: 7px;
+  }
+}
+
+/* Safe-area padding helpers for notched phones in landscape */
+.safe-pad-left {
+  padding-left: max(0.5rem, env(safe-area-inset-left));
+}
+.safe-pad-right {
+  padding-right: max(0.5rem, env(safe-area-inset-right));
+}
+
+/* Responsive board slot sizing: big on portrait, huge (~88dvh) on phone landscape, spacious on desktop */
+.board-slot {
+  width: min(92vw, 62dvh);
+}
+
+@media (orientation: landscape) {
+  .board-slot {
+    width: min(77dvh, calc(100vw - 425px));
+  }
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .board-slot {
+    width: min(86dvh, calc(100vw - 332px));
+  }
+}
+
+/* Show/hide helpers specifically for short phone landscape viewports */
+.phone-landscape-only {
+  display: none;
+}
+
+@media (orientation: landscape) and (max-height: 540px) {
+  .phone-landscape-only {
+    display: flex;
+  }
+  .desktop-landscape-only {
+    display: none !important;
   }
 }
 

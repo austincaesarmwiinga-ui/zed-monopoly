@@ -10,6 +10,7 @@ interface PlayerHudCardProps {
   isActive: boolean;
   cashDelta?: number | null;
   compact?: boolean;
+  slim?: boolean;
 }
 
 function getOwnedSwatchColors(state: GameState, playerId: string): string[] {
@@ -28,7 +29,7 @@ function getOwnedSwatchColors(state: GameState, playerId: string): string[] {
   return colors;
 }
 
-/** Smoothly counts a player's Kwacha balance up or down over ~600ms with direction cue */
+/** Smoothly counts a player's Kwacha balance up or down over ~620ms with direction cue */
 function useRollingCash(targetCash: number) {
   const [displayCash, setDisplayCash] = useState(targetCash);
   const [trend, setTrend] = useState<'up' | 'down' | null>(null);
@@ -82,6 +83,7 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
   isActive,
   cashDelta,
   compact = false,
+  slim = false,
 }) => {
   const ownedColors = getOwnedSwatchColors(state, player.id);
   const { displayCash, trend, bumpKey } = useRollingCash(player.cash);
@@ -111,6 +113,7 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
           ? 'border-[#d98a4e]'
           : 'border-[#f5efe6]/10';
 
+  // Portrait top-bar compact card
   if (compact) {
     return (
       <div
@@ -202,6 +205,106 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
     );
   }
 
+  // Phone-landscape slim right-rail plaque (fits up to 6 players cleanly on 360-400px tall phones)
+  if (slim) {
+    return (
+      <div
+        className={`relative w-full rounded-lg border transition-[transform,background-color,border-color,opacity,padding] duration-250 origin-right ${
+          isActive
+            ? 'bg-[#322218] px-2.5 py-1.5 scale-[1.04] z-10 shadow-[0_8px_18px_rgba(0,0,0,0.52)]'
+            : 'bg-[#201610]/85 px-2 py-1 scale-[0.95] opacity-75'
+        } ${plaqueTrendBorder} ${player.bankrupt ? 'opacity-35 grayscale' : ''}`}
+      >
+        {isActive && (
+          <span
+            className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r"
+            style={{ backgroundColor: player.token.color }}
+          />
+        )}
+        <div className="flex items-center gap-2">
+          <div
+            className={`rounded-md bg-[#18100b] border flex items-center justify-center shrink-0 relative ${
+              isActive ? 'w-8 h-8' : 'w-6.5 h-6.5'
+            }`}
+            style={{ borderColor: isActive ? player.token.color : 'rgba(245,239,230,0.12)' }}
+          >
+            <TokenPiece tokenId={player.token.id} size={isActive ? 'sm' : 'xs'} />
+            {player.inJail && (
+              <span
+                title="In Jail"
+                className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#9e3f1c] text-[#faf4ea] flex items-center justify-center"
+              >
+                <Lock className="w-2 h-2" />
+              </span>
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1">
+              <span
+                className="w-1.5 h-1.5 rounded-full shrink-0 border border-white/30"
+                style={{ backgroundColor: player.token.color }}
+              />
+              <span
+                className={`truncate leading-tight ${
+                  isActive ? 'text-[11px] font-semibold text-[#faf4ea]' : 'text-[10px] font-medium text-[#d8c8b8]'
+                }`}
+              >
+                {player.name}
+              </span>
+            </div>
+            <div
+              key={bumpKey}
+              className={`font-mono-num font-semibold leading-tight mt-0.5 flex items-center gap-0.5 transition-colors duration-200 ${
+                isActive ? 'text-xs' : 'text-[10.5px]'
+              } ${balanceColorClass} ${balanceBumpClass}`}
+            >
+              {trend === 'up' && <ArrowUp className="w-2.5 h-2.5 shrink-0" strokeWidth={2.5} />}
+              {trend === 'down' && <ArrowDown className="w-2.5 h-2.5 shrink-0" strokeWidth={2.5} />}
+              <span>{formatKwacha(displayCash)}</span>
+            </div>
+            {ownedColors.length > 0 && (
+              <div className="flex items-center gap-[2px] mt-1 flex-wrap">
+                {ownedColors.slice(0, 10).map((hex, i) => (
+                  <span
+                    key={i}
+                    className="w-1.5 h-1.5 rounded-[1px]"
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+                {ownedColors.length > 10 && (
+                  <span className="font-mono-num text-[8px] text-[#b3a291]">
+                    +{ownedColors.length - 10}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {cashDelta != null && cashDelta !== 0 && (
+          <span
+            className={`absolute -left-1.5 -translate-x-full top-1/2 -translate-y-1/2 font-mono-num text-[10px] font-semibold whitespace-nowrap px-1.5 py-0.5 rounded bg-[#160f0a] border shadow-lg flex items-center gap-0.5 pointer-events-none z-30 ${
+              cashDelta > 0
+                ? 'text-[#6ed198] border-[#4fb87d]/50 animate-cash-delta-up'
+                : 'text-[#f08078] border-[#d96b62]/50 animate-cash-delta-down'
+            }`}
+          >
+            {cashDelta > 0 ? (
+              <>
+                <ArrowUp className="w-2.5 h-2.5" strokeWidth={2.5} />+{formatKwacha(cashDelta)}
+              </>
+            ) : (
+              <>
+                <ArrowDown className="w-2.5 h-2.5" strokeWidth={2.5} />-{formatKwacha(Math.abs(cashDelta))}
+              </>
+            )}
+          </span>
+        )}
+      </div>
+    );
+  }
+
+  // Standard desktop landscape right-rail plaque
   return (
     <div
       className={`relative w-full rounded-xl border transition-[transform,background-color,border-color,opacity,padding,box-shadow] duration-250 origin-right ${
@@ -210,7 +313,6 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
           : 'bg-[#201610]/85 px-2.5 py-2 scale-[0.94] opacity-72'
       } ${plaqueTrendBorder} ${player.bankrupt ? 'opacity-35 grayscale' : ''}`}
     >
-      {/* Active vertical player-color inlay bar */}
       {isActive && (
         <span
           className="absolute left-0 top-2.5 bottom-2.5 w-[3.5px] rounded-r"
@@ -278,7 +380,6 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
         </div>
       </div>
 
-      {/* Mini owned-property color pips */}
       {ownedColors.length > 0 && (
         <div className="flex items-center gap-1 mt-2 pt-1.5 border-t border-[#f5efe6]/8 flex-wrap">
           {ownedColors.slice(0, 12).map((hex, i) => (
@@ -296,7 +397,6 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
         </div>
       )}
 
-      {/* Directional floating Kwacha delta chip (floats cleanly to the left over open wood space) */}
       {cashDelta != null && cashDelta !== 0 && (
         <span
           className={`absolute -left-2 -translate-x-full top-1/2 -translate-y-1/2 font-mono-num text-xs font-semibold whitespace-nowrap px-2 py-0.5 rounded-md bg-[#160f0a] border shadow-lg flex items-center gap-0.5 pointer-events-none z-30 ${

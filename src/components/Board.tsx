@@ -239,8 +239,10 @@ const OwnerOuterFlag: React.FC<{
     return (
       <span
         title={`Owned by ${ownerName}`}
-        className={`absolute -bottom-[17px] sm:-bottom-[23px] left-1/2 -translate-x-1/2 w-[74%] h-[17px] sm:h-[23px] pointer-events-none z-25 flex items-center justify-center pb-[2px] ${edgeHighlight}`}
+        className={`absolute left-1/2 -translate-x-1/2 w-[74%] pointer-events-none z-25 flex items-center justify-center pb-[2px] ${edgeHighlight}`}
         style={{
+          bottom: 'calc(var(--flag-out) * -1)',
+          height: 'var(--flag-out)',
           backgroundColor: color,
           color: textColor,
           clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%)',
@@ -255,8 +257,10 @@ const OwnerOuterFlag: React.FC<{
     return (
       <span
         title={`Owned by ${ownerName}`}
-        className={`absolute -top-[17px] sm:-top-[23px] left-1/2 -translate-x-1/2 w-[74%] h-[17px] sm:h-[23px] pointer-events-none z-25 flex items-center justify-center pt-[2px] ${edgeHighlight}`}
+        className={`absolute left-1/2 -translate-x-1/2 w-[74%] pointer-events-none z-25 flex items-center justify-center pt-[2px] ${edgeHighlight}`}
         style={{
+          top: 'calc(var(--flag-out) * -1)',
+          height: 'var(--flag-out)',
           backgroundColor: color,
           color: textColor,
           clipPath: 'polygon(0 0, 50% 22%, 100% 0, 100% 100%, 0 100%)',
@@ -271,8 +275,10 @@ const OwnerOuterFlag: React.FC<{
     return (
       <span
         title={`Owned by ${ownerName}`}
-        className={`absolute -left-[17px] sm:-left-[23px] top-1/2 -translate-y-1/2 h-[74%] w-[17px] sm:w-[23px] pointer-events-none z-25 flex items-center justify-center pl-[2px] ${edgeHighlight}`}
+        className={`absolute top-1/2 -translate-y-1/2 h-[74%] pointer-events-none z-25 flex items-center justify-center pl-[2px] ${edgeHighlight}`}
         style={{
+          left: 'calc(var(--flag-out) * -1)',
+          width: 'var(--flag-out)',
           backgroundColor: color,
           color: textColor,
           clipPath: 'polygon(0 0, 100% 0, 100% 100%, 0 100%, 22% 50%)',
@@ -287,8 +293,10 @@ const OwnerOuterFlag: React.FC<{
     return (
       <span
         title={`Owned by ${ownerName}`}
-        className={`absolute -right-[17px] sm:-right-[23px] top-1/2 -translate-y-1/2 h-[74%] w-[17px] sm:w-[23px] pointer-events-none z-25 flex items-center justify-center pr-[2px] ${edgeHighlight}`}
+        className={`absolute top-1/2 -translate-y-1/2 h-[74%] pointer-events-none z-25 flex items-center justify-center pr-[2px] ${edgeHighlight}`}
         style={{
+          right: 'calc(var(--flag-out) * -1)',
+          width: 'var(--flag-out)',
           backgroundColor: color,
           color: textColor,
           clipPath: 'polygon(0 0, 100% 0, 78% 50%, 100% 100%, 0 100%)',
