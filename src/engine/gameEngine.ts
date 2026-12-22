@@ -596,7 +596,13 @@ export function useJailCard(state: GameState): GameState {
     jailTurns: 0,
     getOutOfJailCards: player.getOutOfJailCards - 1,
   });
-  next = appendLog(next, `${player.name} used a Get Out of Jail Free card!`, 'card');
+  next = appendLog(next, `${player.name} used a Get Out of Jail Free pass.`, 'card');
+  next = withNotice(next, {
+    kind: 'earned',
+    title: 'Jail Free pass used',
+    subtitle: `${player.name} released from Jail`,
+    toPlayerId: player.id,
+  });
   return withEvent(next, 'card');
 }
 
@@ -784,7 +790,14 @@ export function resolveActiveCard(state: GameState): GameState {
     }
     case 'get_out_of_jail': {
       next = updatePlayer(next, player.id, { getOutOfJailCards: player.getOutOfJailCards + 1 });
-      return appendLog({ ...next, phase: 'END_TURN' }, `${player.name} kept a Get Out of Jail Free card.`, 'card');
+      next = appendLog(next, `${player.name} saved a Get Out of Jail Free pass to Deeds.`, 'card');
+      next = withNotice(next, {
+        kind: 'earned',
+        title: 'Get Out of Jail Free',
+        subtitle: `${player.name} saved pass to Deeds`,
+        toPlayerId: player.id,
+      });
+      return withEvent({ ...next, phase: 'END_TURN' }, 'money_earned');
     }
     case 'move_to': {
       const target = card.effect.spaceId;

@@ -20,6 +20,7 @@ import {
 import { ActionModals } from './components/ActionModals';
 import { ActiveDiceOverlay, Board, MovingTokenState } from './components/Board';
 import { DeedModal } from './components/DeedModal';
+import { DiceThrowVector } from './components/Dice3D';
 import { PlayerHudCard } from './components/PlayerHudCard';
 import { PropertiesModal } from './components/PropertiesModal';
 import { SetupScreen } from './components/SetupScreen';
@@ -243,34 +244,35 @@ export function App() {
    *  4. Quiet +K2,000 GO slip when crossing Space 0
    *  5. Firm landing beat (~0.56s) -> smooth zoom back to full board -> commit state
    */
-  const executeAnimatedRoll = useCallback(async (snapshot: GameState) => {
-    if (snapshot.phase !== 'ROLL') return;
-    const player = snapshot.players[snapshot.currentPlayerIndex];
-    if (!player || player.bankrupt) return;
+  const executeAnimatedRoll = useCallback(
+    async (snapshot: GameState, throwVector?: DiceThrowVector | null) => {
+      if (snapshot.phase !== 'ROLL') return;
+      const player = snapshot.players[snapshot.currentPlayerIndex];
+      if (!player || player.bankrupt) return;
 
-    const sessionId = ++animSessionRef.current;
-    const spd = speedRef.current;
-    setIsAnimatingRoll(true);
-    setActiveNotice(null);
+      const sessionId = ++animSessionRef.current;
+      const spd = speedRef.current;
+      setIsAnimatingRoll(true);
+      setActiveNotice(null);
 
-    const d1 = Math.floor(Math.random() * 6) + 1;
-    const d2 = Math.floor(Math.random() * 6) + 1;
-    const total = d1 + d2;
-    const isDoubles = d1 === d2;
-    const rollKey = Date.now();
+      const d1 = Math.floor(Math.random() * 6) + 1;
+      const d2 = Math.floor(Math.random() * 6) + 1;
+      const total = d1 + d2;
+      const isDoubles = d1 === d2;
+      const rollKey = Date.now();
 
-    // 1. Physics 3D dice toss & impact-synced wooden clatter (~1.2s)
-    setDiceOverlay({ values: [d1, d2], phase: 'rolling', rollKey });
-    soundManager.playDiceRoll(spd);
-    await wait(Math.round(1200 / spd));
-    if (animSessionRef.current !== sessionId) return;
+      // 1. Physics 3D dice toss & impact-synced wooden clatter (~1.2s)
+      setDiceOverlay({ values: [d1, d2], phase: 'rolling', rollKey, throwVector: throwVector ?? null });
+      soundManager.playDiceRoll(spd);
+      await wait(Math.round(1200 / spd));
+      if (animSessionRef.current !== sessionId) return;
 
-    // 2. Pop face-on & hold ~1.1s so the rolled pips are unmistakable
-    setDiceOverlay({ values: [d1, d2], phase: 'settled', rollKey });
-    await wait(Math.round(1100 / spd));
-    if (animSessionRef.current !== sessionId) return;
+      // 2. Pop face-on & hold ~1.1s so the rolled pips are unmistakable
+      setDiceOverlay({ values: [d1, d2], phase: 'settled', rollKey, throwVector: throwVector ?? null });
+      await wait(Math.round(1100 / spd));
+      if (animSessionRef.current !== sessionId) return;
 
-    setDiceOverlay(null);
+      setDiceOverlay(null);
 
     const staysInJail = player.inJail && !isDoubles && player.jailTurns < 2;
     const tripleDoublesJail = !player.inJail && isDoubles && player.doublesCount + 1 >= 3;
@@ -448,10 +450,10 @@ export function App() {
     setShowLogDrawer(false);
   };
 
-  const handleHumanRoll = () => {
+  const handleHumanRoll = (throwVector?: DiceThrowVector) => {
     soundManager.unlock();
     if (!gameState || gameState.phase !== 'ROLL' || isAnimatingRoll) return;
-    void executeAnimatedRoll(gameState);
+    void executeAnimatedRoll(gameState, throwVector ?? null);
   };
 
   if (!gameState) {
@@ -752,7 +754,7 @@ export function App() {
 
           {isHumanTurn && gameState.phase === 'ROLL' && (
             <button
-              onClick={handleHumanRoll}
+              onClick={() => handleHumanRoll()}
               disabled={isAnimatingRoll}
               className={`w-full ${
                 isPhoneLandscape ? 'py-2.5 px-3 text-xs' : 'py-3 px-4 text-sm'
@@ -814,6 +816,8 @@ export function App() {
           <Board
             state={gameState}
             diceOverlay={diceOverlay}
+            canInteractiveRoll={isHumanTurn && gameState.phase === 'ROLL' && !isAnimatingRoll}
+            onInteractiveThrow={(vector) => handleHumanRoll(vector)}
             movingToken={movingToken}
             cameraFocusPos={cameraFocusPos}
             landingSpaceId={landingSpaceId}
@@ -912,7 +916,7 @@ export function App() {
 
           {isHumanTurn && gameState.phase === 'ROLL' && (
             <button
-              onClick={handleHumanRoll}
+              onClick={() => handleHumanRoll()}
               disabled={isAnimatingRoll}
               className="flex-1 max-w-[210px] py-2.5 px-5 rounded-xl bg-[#c47438] hover:bg-[#d48244] disabled:opacity-55 text-[#170f0a] font-semibold text-sm flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-[0.98]"
             >
@@ -1185,6 +1189,7 @@ export function App() {
           onUnmortgage={(id) =>
             setGameState((prev) => (prev ? unmortgageProperty(prev, currentPlayer.id, id) : prev))
           }
+          onUseJailCard={() => setGameState((prev) => (prev ? useJailCard(prev) : prev))}
         />
       )}
 

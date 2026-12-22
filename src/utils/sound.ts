@@ -600,6 +600,31 @@ class SoundManager {
     this.playNoiseBurst(1900 * pitchVar, 2.2, 0.016, v * 0.32, 0, 'bandpass');
   }
 
+  /** Subtle ivory-against-ivory click while shaking/swirling dice in hand */
+  public playDiceRattle(intensity = 0.5): void {
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.sfxGain || !this.sfxEnabled) return;
+
+    const v = Math.max(0.15, Math.min(1, intensity));
+    const now = ctx.currentTime;
+    const pitch = 1950 + Math.random() * 650;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(pitch, now);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.58, now + 0.015);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(v * 0.09, now + 0.0015);
+    g.gain.exponentialRampToValueAtTime(0.0004, now + 0.018);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.022);
+
+    this.playNoiseBurst(2300, 2.6, 0.012, v * 0.14, 0, 'bandpass');
+  }
+
   /** Initial dice shake/release flick before bounces */
   public playDiceRoll(speedMultiplier = 1): void {
     this.unlock();

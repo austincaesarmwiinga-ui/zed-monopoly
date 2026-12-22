@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Cpu, Lock } from 'lucide-react';
+import { ArrowDown, ArrowUp, Cpu, KeyRound, Lock } from 'lucide-react';
 import { COLOR_GROUP_META, ZAMBIA_BOARD, formatKwacha } from '../data/zambiaBoard';
 import { GameState, Player } from '../types/game';
 import { TokenPiece } from './TokenPiece';
@@ -138,6 +138,15 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
               <Lock className="w-2 h-2" />
             </span>
           )}
+          {player.getOutOfJailCards > 0 && (
+            <span
+              title={`${player.getOutOfJailCards} Get Out of Jail Free pass${player.getOutOfJailCards > 1 ? 'es' : ''}`}
+              className="absolute -bottom-1 -left-1 px-1 h-3.5 rounded-full bg-[#382716] border border-[#d99b52]/70 text-[#f2cfa0] flex items-center justify-center gap-0.5 text-[8px] font-mono-num font-semibold"
+            >
+              <KeyRound className="w-2 h-2" strokeWidth={2.2} />
+              {player.getOutOfJailCards > 1 && player.getOutOfJailCards}
+            </span>
+          )}
         </div>
 
         <div className="min-w-0 max-w-[88px]">
@@ -235,6 +244,15 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
                 className="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-[#9e3f1c] text-[#faf4ea] flex items-center justify-center"
               >
                 <Lock className="w-2 h-2" />
+              </span>
+            )}
+            {player.getOutOfJailCards > 0 && (
+              <span
+                title={`${player.getOutOfJailCards} Get Out of Jail Free pass${player.getOutOfJailCards > 1 ? 'es' : ''}`}
+                className="absolute -bottom-1 -left-1 px-1 h-3.5 rounded-full bg-[#382716] border border-[#d99b52]/70 text-[#f2cfa0] flex items-center justify-center gap-0.5 text-[8px] font-mono-num font-semibold"
+              >
+                <KeyRound className="w-2 h-2" strokeWidth={2.2} />
+                {player.getOutOfJailCards > 1 && player.getOutOfJailCards}
               </span>
             )}
           </div>
@@ -342,6 +360,15 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
               className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#9e3f1c] text-[#faf4ea] flex items-center justify-center"
             >
               <Lock className="w-2.5 h-2.5" />
+            </span>
+          )}
+          {player.getOutOfJailCards > 0 && (
+            <span
+              title={`${player.getOutOfJailCards} Get Out of Jail Free pass${player.getOutOfJailCards > 1 ? 'es' : ''}`}
+              className="absolute -bottom-1 -left-1 px-1 h-4 rounded-full bg-[#382716] border border-[#d99b52]/70 text-[#f2cfa0] flex items-center justify-center gap-0.5 text-[9px] font-mono-num font-semibold"
+            >
+              <KeyRound className="w-2.5 h-2.5" strokeWidth={2.2} />
+              {player.getOutOfJailCards > 1 && player.getOutOfJailCards}
             </span>
           )}
         </div>

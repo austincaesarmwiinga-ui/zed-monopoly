@@ -6,7 +6,7 @@ import {
   formatKwacha,
 } from '../data/zambiaBoard';
 import { BoardSpace, GameState, Player, TabletopNotice } from '../types/game';
-import { Dice3D } from './Dice3D';
+import { Dice3D, DiceThrowVector, InteractiveDiceReady } from './Dice3D';
 import { TokenPiece } from './TokenPiece';
 
 export interface MovingTokenState {
@@ -21,11 +21,14 @@ export interface ActiveDiceOverlay {
   values: [number, number];
   phase: 'rolling' | 'settled';
   rollKey: number;
+  throwVector?: DiceThrowVector | null;
 }
 
 interface BoardProps {
   state: GameState;
   diceOverlay: ActiveDiceOverlay | null;
+  canInteractiveRoll: boolean;
+  onInteractiveThrow: (vector: DiceThrowVector) => void;
   movingToken: MovingTokenState | null;
   cameraFocusPos: number | null;
   landingSpaceId: number | null;
@@ -416,6 +419,8 @@ const CLUSTER_OFFSETS: Array<{ dx: number; dy: number }> = [
 export const Board: React.FC<BoardProps> = ({
   state,
   diceOverlay,
+  canInteractiveRoll,
+  onInteractiveThrow,
   movingToken,
   cameraFocusPos,
   landingSpaceId,
@@ -524,7 +529,7 @@ export const Board: React.FC<BoardProps> = ({
           {/* Center Embossed Heritage Plaque */}
           <div
             className={`-rotate-45 flex flex-col items-center z-10 pointer-events-none transition-opacity duration-200 scale-[0.86] sm:scale-100 ${
-              diceOverlay || activeNotice ? 'opacity-20' : 'opacity-100'
+              diceOverlay || activeNotice || canInteractiveRoll ? 'opacity-20' : 'opacity-100'
             }`}
           >
             <span className="text-[4.5px] sm:text-[7px] font-medium tracking-[0.16em] text-[#5e4733] mb-1">
@@ -629,6 +634,14 @@ export const Board: React.FC<BoardProps> = ({
             </div>
           )}
 
+          {/* Interactive Grab, Shake & Flick Dice Stage on human's Roll turn */}
+          {canInteractiveRoll && !diceOverlay && !activeNotice && (
+            <InteractiveDiceReady
+              lastDice={state.lastDice}
+              onThrow={onInteractiveThrow}
+            />
+          )}
+
           {/* Real Physics 3D Ivory Dice Overlay */}
           {diceOverlay && (
             <Dice3D
@@ -636,6 +649,7 @@ export const Board: React.FC<BoardProps> = ({
               phase={diceOverlay.phase}
               rollKey={diceOverlay.rollKey}
               speedMultiplier={speedMultiplier}
+              throwVector={diceOverlay.throwVector}
             />
           )}
         </div>
