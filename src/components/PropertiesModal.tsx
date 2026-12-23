@@ -1,15 +1,33 @@
-import React from 'react';
-import { Building2, Home, KeyRound, Landmark, X } from 'lucide-react';
-import { COLOR_GROUP_META, ZAMBIA_BOARD, formatKwacha } from '../data/zambiaBoard';
+import React, { useMemo, useState } from 'react';
+import {
+  Building2,
+  ChevronDown,
+  ChevronRight,
+  Home,
+  KeyRound,
+  Landmark,
+  Plane,
+  X,
+  Zap,
+} from 'lucide-react';
+import {
+  COLOR_GROUP_META,
+  ZAMBIA_BOARD,
+  formatKwacha,
+  getGroupSpaceIds,
+} from '../data/zambiaBoard';
 import {
   canBuildHouse,
   canMortgage,
   canSellHouse,
   canUnmortgage,
+  getColorGroupHouseTotal,
+  getNextBuildableSpaceInGroup,
+  getNextSellableSpaceInGroup,
   getUnmortgageCost,
   hasFullColorSet,
 } from '../engine/gameEngine';
-import { GameState } from '../types/game';
+import { ColorGroup, GameState } from '../types/game';
 import { soundManager } from '../utils/sound';
 import { TokenPiece } from './TokenPiece';
 
@@ -23,6 +41,17 @@ interface PropertiesModalProps {
   onUseJailCard?: () => void;
 }
 
+const COLOR_GROUP_ORDER: ColorGroup[] = [
+  'brown',
+  'lightblue',
+  'pink',
+  'orange',
+  'red',
+  'yellow',
+  'green',
+  'darkblue',
+];
+
 export const PropertiesModal: React.FC<PropertiesModalProps> = ({
   state,
   onClose,
@@ -34,12 +63,48 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = ({
 }) => {
   const player = state.players[state.currentPlayerIndex];
   const ownedSpaces = ZAMBIA_BOARD.filter((s) => state.properties[s.id]?.ownerId === player.id);
+
+  // Track which Color Set card is currently clicked/expanded
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+
   const canUseJailPassNow =
     Boolean(onUseJailCard) &&
     !player.isBot &&
     player.inJail &&
     state.phase === 'ROLL' &&
     player.getOutOfJailCards > 0;
+
+  // Group owned properties by color set (completed color sets sorted to top for fast building!)
+  const ownedColorGroups = useMemo(() => {
+    const groups = COLOR_GROUP_ORDER.map((group) => {
+      const allIds = getGroupSpaceIds(group);
+      const ownedInGroup = allIds
+        .map((id) => ZAMBIA_BOARD[id])
+        .filter((sp) => state.properties[sp.id]?.ownerId === player.id);
+      if (ownedInGroup.length === 0) return null;
+      const isComplete = hasFullColorSet(state, player.id, group);
+      const totalHouses = getColorGroupHouseTotal(state, group);
+      return {
+        group,
+        meta: COLOR_GROUP_META[group],
+        allCount: allIds.length,
+        ownedSpaces: ownedInGroup,
+        isComplete,
+        totalHouses,
+      };
+    }).filter((g): g is NonNullable<typeof g> => g !== null);
+
+    // Completed color sets first so building/selling is immediately accessible
+    return groups.sort((a, b) => Number(b.isComplete) - Number(a.isComplete));
+  }, [state, player.id]);
+
+  const ownedAirports = ownedSpaces.filter((s) => s.type === 'airport');
+  const ownedUtilities = ownedSpaces.filter((s) => s.type === 'utility');
+
+  const toggleGroup = (key: string) => {
+    soundManager.playUiTick();
+    setSelectedGroup((cur) => (cur === key ? null : key));
+  };
 
   return (
     <div
@@ -152,15 +217,15 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = ({
             )}
           </div>
 
-          {/* ================= MINI LINEN TITLE DEED CARDS GRID ================= */}
+          {/* ================= COLOR SETS & TITLE DEEDS ================= */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <span className="text-xs font-medium text-[#d9c7b4] flex items-center gap-1.5">
                 <Landmark className="w-3.5 h-3.5 text-[#d98a4e]" strokeWidth={1.7} />
-                Title deeds
+                Title deeds by colour set
               </span>
               <span className="font-mono-num text-[11px] text-[#9c8c7c]">
-                {ownedSpaces.length} owned
+                {ownedSpaces.length} owned · click a set to manage
               </span>
             </div>
 
@@ -169,134 +234,378 @@ export const PropertiesModal: React.FC<PropertiesModalProps> = ({
                 No title deeds owned yet. Roll the dice to acquire towns, airports, or utilities across Zambia.
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {ownedSpaces.map((sp) => {
-                  const prop = state.properties[sp.id];
-                  const colorMeta = sp.colorGroup ? COLOR_GROUP_META[sp.colorGroup] : null;
-                  const isMonopoly = sp.colorGroup
-                    ? hasFullColorSet(state, player.id, sp.colorGroup)
-                    : false;
-                  const buildable = canBuildHouse(state, player.id, sp.id);
-                  const sellable = canSellHouse(state, player.id, sp.id);
-                  const mortgageable = canMortgage(state, player.id, sp.id);
-                  const unmortgageable = canUnmortgage(state, player.id, sp.id);
+              <div className="space-y-3">
+                {/* Color Set Cards */}
+                {ownedColorGroups.map(({ group, meta, allCount, ownedSpaces: groupSpaces, isComplete, totalHouses }) => {
+                  const isOpen = selectedGroup === group;
+                  const nextBuildId = isComplete
+                    ? getNextBuildableSpaceInGroup(state, player.id, group)
+                    : null;
+                  const nextSellId = isComplete
+                    ? getNextSellableSpaceInGroup(state, player.id, group)
+                    : null;
+                  const nextBuildSpace = nextBuildId !== null ? ZAMBIA_BOARD[nextBuildId] : null;
+                  const nextBuildProp = nextBuildId !== null ? state.properties[nextBuildId] : null;
+                  const nextSellSpace = nextSellId !== null ? ZAMBIA_BOARD[nextSellId] : null;
+                  const nextSellProp = nextSellId !== null ? state.properties[nextSellId] : null;
+                  const houseCost = groupSpaces[0]?.houseCost ?? 0;
+                  const anyMortgaged = groupSpaces.some((sp) => state.properties[sp.id]?.mortgaged);
+                  const allMaxed =
+                    isComplete &&
+                    groupSpaces.every((sp) => (state.properties[sp.id]?.houses ?? 0) >= 5);
 
                   return (
                     <div
-                      key={sp.id}
-                      className={`linen-tile rounded-xl border border-[#3a2b20] p-2 shadow-md text-[#1f1610] flex flex-col justify-between gap-2 ${
-                        prop.mortgaged ? 'opacity-80' : ''
+                      key={group}
+                      className={`linen-tile rounded-xl border shadow-md text-[#1f1610] overflow-hidden transition-all ${
+                        isComplete
+                          ? 'border-[#c87d44]/85 ring-1 ring-[#c87d44]/30'
+                          : 'border-[#3a2b20]'
                       }`}
                     >
-                      <div>
-                        {/* Colored Province Deed Header */}
-                        <div
-                          className="rounded-lg px-3 py-2 border border-black/15 flex items-center justify-between gap-2"
-                          style={{
-                            backgroundColor: colorMeta ? colorMeta.hex : '#ded4c2',
-                            color: colorMeta ? colorMeta.textHex : '#1f1610',
-                          }}
-                        >
+                      {/* Clickable Color Set Header */}
+                      <button
+                        type="button"
+                        onClick={() => toggleGroup(group)}
+                        className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left cursor-pointer transition-opacity hover:opacity-95"
+                        style={{
+                          backgroundColor: meta.hex,
+                          color: meta.textHex,
+                        }}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          {isOpen ? (
+                            <ChevronDown className="w-4 h-4 shrink-0 opacity-90" strokeWidth={2.2} />
+                          ) : (
+                            <ChevronRight className="w-4 h-4 shrink-0 opacity-90" strokeWidth={2.2} />
+                          )}
                           <div className="min-w-0">
-                            <p className="text-[9.5px] font-medium tracking-[0.12em] opacity-85 truncate">
-                              {sp.province ?? (sp.type === 'airport' ? 'Airport' : 'Utility')}
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-display text-sm font-bold leading-snug truncate">
+                                {meta.label}
+                              </span>
+                              <span className="text-[10px] font-mono-num font-semibold px-1.5 py-0.5 rounded bg-black/20">
+                                {groupSpaces.length}/{allCount}
+                              </span>
+                              {isComplete && (
+                                <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/20">
+                                  Full set
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[10.5px] opacity-90 truncate mt-0.5">
+                              {groupSpaces.map((s) => s.shortName).join(' · ')}
                             </p>
-                            <p className="font-display text-sm font-bold leading-snug truncate">
-                              {sp.shortName}
-                            </p>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <span className="font-mono-num text-xs font-semibold block">
-                              {formatKwacha(sp.price ?? 0)}
-                            </span>
-                            {isMonopoly && !prop.mortgaged && (
-                              <span className="text-[9px] font-semibold opacity-90">Full set</span>
-                            )}
                           </div>
                         </div>
 
-                        {/* Status Row */}
-                        <div className="flex items-center justify-between px-1.5 pt-2 text-[11px] text-[#4a392a]">
-                          <span className="font-medium">
-                            {prop.mortgaged ? (
-                              <span className="px-1.5 py-0.5 rounded bg-[#942622] text-[#faf4ea] text-[10px] font-semibold">
-                                Mortgaged
-                              </span>
-                            ) : prop.houses === 5 ? (
-                              <span className="text-[#942622] font-semibold">1 Hotel built</span>
-                            ) : prop.houses > 0 ? (
-                              <span className="text-[#1f6e46] font-semibold">
-                                {prop.houses} House{prop.houses > 1 ? 's' : ''}
-                              </span>
-                            ) : (
-                              <span>Unimproved deed</span>
-                            )}
-                          </span>
-                          <span className="font-mono-num text-[#6e5742]">
-                            Mort {formatKwacha(sp.mortgageValue ?? 0)}
-                          </span>
+                        <div className="flex items-center gap-2 shrink-0 text-right">
+                          {totalHouses > 0 && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/25 text-[10.5px] font-mono-num font-semibold">
+                              <Home className="w-3 h-3" strokeWidth={2} />
+                              {totalHouses}
+                            </span>
+                          )}
+                          {isComplete && !isOpen && (
+                            <span className="text-[10px] font-semibold underline underline-offset-2 opacity-90 hidden sm:inline">
+                              Build / Sell
+                            </span>
+                          )}
                         </div>
-                      </div>
+                      </button>
 
-                      {/* Tactile Deed Controls */}
-                      <div className="flex flex-wrap gap-1.5 pt-1.5 border-t border-[#8c6b48]/25">
-                        {buildable && (
-                          <button
-                            onClick={() => onBuildHouse(sp.id)}
-                            className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 bg-[#1f6e46] hover:bg-[#268253] text-[#faf4ea] text-[11px] font-semibold rounded-lg cursor-pointer transition-colors"
-                          >
-                            {prop.houses === 4 ? (
-                              <Building2 className="w-3 h-3" strokeWidth={1.7} />
-                            ) : (
-                              <Home className="w-3 h-3" strokeWidth={1.7} />
-                            )}
-                            <span>
-                              +{prop.houses === 4 ? 'Hotel' : 'House'}{' '}
-                              <span className="font-mono-num">({formatKwacha(sp.houseCost ?? 0)})</span>
-                            </span>
-                          </button>
-                        )}
-                        {sellable && (
-                          <button
-                            onClick={() => onSellHouse(sp.id)}
-                            className="px-2.5 py-1.5 bg-[#e6d7be] hover:bg-[#d9c5a5] text-[#2b1f16] text-[11px] font-medium rounded-lg border border-[#8c6b48]/40 cursor-pointer transition-colors"
-                          >
-                            <span>
-                              Sell{' '}
-                              <span className="font-mono-num">
-                                (+{formatKwacha(Math.floor((sp.houseCost ?? 0) / 2))})
-                              </span>
-                            </span>
-                          </button>
-                        )}
-                        {mortgageable && (
-                          <button
-                            onClick={() => onMortgage(sp.id)}
-                            className="px-2.5 py-1.5 bg-[#e8dfcf] hover:bg-[#dcd0ba] text-[#2b1f16] text-[11px] font-medium rounded-lg border border-[#8c6b48]/40 cursor-pointer transition-colors"
-                          >
-                            <span>
-                              Mortgage{' '}
-                              <span className="font-mono-num">
-                                (+{formatKwacha(sp.mortgageValue ?? 0)})
-                              </span>
-                            </span>
-                          </button>
-                        )}
-                        {unmortgageable && (
-                          <button
-                            onClick={() => onUnmortgage(sp.id)}
-                            className="flex-1 px-2.5 py-1.5 bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] text-[11px] font-semibold rounded-lg cursor-pointer transition-colors"
-                          >
-                            <span>
-                              Redeem{' '}
-                              <span className="font-mono-num">(-{formatKwacha(getUnmortgageCost(sp))})</span>
-                            </span>
-                          </button>
-                        )}
-                      </div>
+                      {/* Expanded Color Set Panel: Quick 1-Tap Build House & Sell House + Individual Towns */}
+                      {isOpen && (
+                        <div className="p-3 space-y-3 bg-[#f4ede0]">
+                          {/* Color-Set Quick Build & Sell Bar (only when full color set is owned) */}
+                          {isComplete && (
+                            <div className="rounded-lg bg-[#e8dfcf] border border-[#8c6b48]/35 p-2.5 space-y-2">
+                              <div className="flex items-center justify-between text-[11px] text-[#4a392a]">
+                                <span className="font-semibold">Colour set development</span>
+                                <span className="font-mono-num">
+                                  House cost: <strong>{formatKwacha(houseCost)}</strong>
+                                </span>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                {/* Build House / Build Hotel */}
+                                <button
+                                  type="button"
+                                  disabled={nextBuildId === null}
+                                  onClick={() => {
+                                    if (nextBuildId !== null) onBuildHouse(nextBuildId);
+                                  }}
+                                  className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#1f6e46] hover:bg-[#268253] disabled:bg-[#c8bda9] disabled:text-[#6f604e] text-[#faf4ea] text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors shadow-xs"
+                                >
+                                  {nextBuildProp?.houses === 4 ? (
+                                    <Building2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
+                                  ) : (
+                                    <Home className="w-3.5 h-3.5 shrink-0" strokeWidth={1.8} />
+                                  )}
+                                  {nextBuildSpace ? (
+                                    <span>
+                                      {nextBuildProp?.houses === 4 ? 'Build hotel' : 'Build house'} ·{' '}
+                                      <span className="font-mono-num">{formatKwacha(houseCost)}</span>
+                                    </span>
+                                  ) : allMaxed ? (
+                                    <span>All hotels built</span>
+                                  ) : anyMortgaged ? (
+                                    <span>Unmortgage set first</span>
+                                  ) : (
+                                    <span>Need {formatKwacha(houseCost)}</span>
+                                  )}
+                                </button>
+
+                                {/* Sell House / Sell Hotel (shown whenever color set has houses) */}
+                                {totalHouses > 0 && (
+                                  <button
+                                    type="button"
+                                    disabled={nextSellId === null}
+                                    onClick={() => {
+                                      if (nextSellId !== null) onSellHouse(nextSellId);
+                                    }}
+                                    className="flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#942622] hover:bg-[#ab2d28] disabled:opacity-45 text-[#faf4ea] text-xs font-semibold cursor-pointer transition-colors shadow-xs"
+                                  >
+                                    <span>
+                                      {nextSellProp?.houses === 5 ? 'Sell hotel' : 'Sell house'} ·{' '}
+                                      <span className="font-mono-num">
+                                        +{formatKwacha(Math.floor(houseCost / 2))}
+                                      </span>
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+
+                              {(nextBuildSpace || nextSellSpace) && (
+                                <p className="text-[10.5px] text-[#5e4733]">
+                                  {nextBuildSpace && (
+                                    <span>
+                                      Next build: <strong>{nextBuildSpace.shortName}</strong>
+                                    </span>
+                                  )}
+                                  {nextBuildSpace && nextSellSpace && ' · '}
+                                  {nextSellSpace && (
+                                    <span>
+                                      Next sell: <strong>{nextSellSpace.shortName}</strong>
+                                    </span>
+                                  )}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Individual Towns inside this Color Set */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {groupSpaces.map((sp) => {
+                              const prop = state.properties[sp.id];
+                              const buildable = canBuildHouse(state, player.id, sp.id);
+                              const sellable = canSellHouse(state, player.id, sp.id);
+                              const mortgageable = canMortgage(state, player.id, sp.id);
+                              const unmortgageable = canUnmortgage(state, player.id, sp.id);
+
+                              return (
+                                <div
+                                  key={sp.id}
+                                  className={`rounded-lg bg-[#faf5eb] border border-[#8c6b48]/30 p-2.5 flex flex-col justify-between gap-2 ${
+                                    prop.mortgaged ? 'opacity-75' : ''
+                                  }`}
+                                >
+                                  <div className="flex items-start justify-between gap-2">
+                                    <div className="min-w-0">
+                                      <p className="font-display text-xs font-bold text-[#1f1610] truncate">
+                                        {sp.shortName}
+                                      </p>
+                                      <p className="text-[10.5px] text-[#5e4733] mt-0.5">
+                                        {prop.mortgaged ? (
+                                          <span className="px-1.5 py-0.5 rounded bg-[#942622] text-[#faf4ea] text-[9.5px] font-semibold">
+                                            Mortgaged
+                                          </span>
+                                        ) : prop.houses === 5 ? (
+                                          <span className="text-[#942622] font-semibold">1 Hotel</span>
+                                        ) : prop.houses > 0 ? (
+                                          <span className="text-[#1f6e46] font-semibold">
+                                            {prop.houses} House{prop.houses > 1 ? 's' : ''}
+                                          </span>
+                                        ) : (
+                                          <span>No houses</span>
+                                        )}
+                                      </p>
+                                    </div>
+                                    <span className="font-mono-num text-[10.5px] text-[#6e5742] shrink-0">
+                                      Mort {formatKwacha(sp.mortgageValue ?? 0)}
+                                    </span>
+                                  </div>
+
+                                  <div className="flex flex-wrap gap-1.5 pt-1.5 border-t border-[#8c6b48]/20">
+                                    {buildable && (
+                                      <button
+                                        onClick={() => onBuildHouse(sp.id)}
+                                        className="flex-1 inline-flex items-center justify-center gap-1 px-2 py-1 bg-[#1f6e46] hover:bg-[#268253] text-[#faf4ea] text-[10.5px] font-semibold rounded-md cursor-pointer transition-colors"
+                                      >
+                                        +{prop.houses === 4 ? 'Hotel' : 'House'}
+                                      </button>
+                                    )}
+                                    {sellable && (
+                                      <button
+                                        onClick={() => onSellHouse(sp.id)}
+                                        className="px-2 py-1 bg-[#e6d7be] hover:bg-[#d9c5a5] text-[#2b1f16] text-[10.5px] font-medium rounded-md border border-[#8c6b48]/40 cursor-pointer transition-colors"
+                                      >
+                                        Sell
+                                      </button>
+                                    )}
+                                    {mortgageable && (
+                                      <button
+                                        onClick={() => onMortgage(sp.id)}
+                                        className="px-2 py-1 bg-[#e8dfcf] hover:bg-[#dcd0ba] text-[#2b1f16] text-[10.5px] font-medium rounded-md border border-[#8c6b48]/40 cursor-pointer transition-colors"
+                                      >
+                                        Mortgage +{formatKwacha(sp.mortgageValue ?? 0)}
+                                      </button>
+                                    )}
+                                    {unmortgageable && (
+                                      <button
+                                        onClick={() => onUnmortgage(sp.id)}
+                                        className="flex-1 px-2 py-1 bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] text-[10.5px] font-semibold rounded-md cursor-pointer transition-colors"
+                                      >
+                                        Redeem -{formatKwacha(getUnmortgageCost(sp))}
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
+
+                {/* Airports & Utilities Group Cards */}
+                {(ownedAirports.length > 0 || ownedUtilities.length > 0) && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    {ownedAirports.length > 0 && (
+                      <div className="linen-tile rounded-xl border border-[#3a2b20] overflow-hidden text-[#1f1610]">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup('airports')}
+                          className="w-full px-3.5 py-2.5 bg-[#ded4c2] border-b border-[#8c6b48]/30 flex items-center justify-between cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 font-display text-sm font-bold">
+                            {selectedGroup === 'airports' ? (
+                              <ChevronDown className="w-4 h-4" strokeWidth={2} />
+                            ) : (
+                              <ChevronRight className="w-4 h-4" strokeWidth={2} />
+                            )}
+                            <Plane className="w-3.5 h-3.5 text-[#5e4733]" strokeWidth={1.8} />
+                            Airports
+                          </span>
+                          <span className="font-mono-num text-[10.5px] font-semibold bg-black/10 px-1.5 py-0.5 rounded">
+                            {ownedAirports.length}/4
+                          </span>
+                        </button>
+                        {selectedGroup === 'airports' && (
+                          <div className="p-2.5 space-y-2 bg-[#f4ede0]">
+                            {ownedAirports.map((sp) => {
+                              const prop = state.properties[sp.id];
+                              const mortgageable = canMortgage(state, player.id, sp.id);
+                              const unmortgageable = canUnmortgage(state, player.id, sp.id);
+                              return (
+                                <div
+                                  key={sp.id}
+                                  className="rounded-lg bg-[#faf5eb] border border-[#8c6b48]/30 px-2.5 py-2 flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="font-display text-xs font-bold truncate">{sp.shortName}</p>
+                                    {prop.mortgaged && (
+                                      <span className="text-[9.5px] text-[#942622] font-semibold">Mortgaged</span>
+                                    )}
+                                  </div>
+                                  {mortgageable && (
+                                    <button
+                                      onClick={() => onMortgage(sp.id)}
+                                      className="px-2 py-1 bg-[#e8dfcf] hover:bg-[#dcd0ba] text-[#2b1f16] text-[10.5px] font-medium rounded-md border border-[#8c6b48]/40 cursor-pointer shrink-0"
+                                    >
+                                      Mortgage +{formatKwacha(sp.mortgageValue ?? 0)}
+                                    </button>
+                                  )}
+                                  {unmortgageable && (
+                                    <button
+                                      onClick={() => onUnmortgage(sp.id)}
+                                      className="px-2 py-1 bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] text-[10.5px] font-semibold rounded-md cursor-pointer shrink-0"
+                                    >
+                                      Redeem -{formatKwacha(getUnmortgageCost(sp))}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {ownedUtilities.length > 0 && (
+                      <div className="linen-tile rounded-xl border border-[#3a2b20] overflow-hidden text-[#1f1610]">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup('utilities')}
+                          className="w-full px-3.5 py-2.5 bg-[#d4e0e4] border-b border-[#527c8c]/35 flex items-center justify-between cursor-pointer"
+                        >
+                          <span className="flex items-center gap-2 font-display text-sm font-bold">
+                            {selectedGroup === 'utilities' ? (
+                              <ChevronDown className="w-4 h-4" strokeWidth={2} />
+                            ) : (
+                              <ChevronRight className="w-4 h-4" strokeWidth={2} />
+                            )}
+                            <Zap className="w-3.5 h-3.5 text-[#2d5261]" strokeWidth={1.8} />
+                            Utilities
+                          </span>
+                          <span className="font-mono-num text-[10.5px] font-semibold bg-black/10 px-1.5 py-0.5 rounded">
+                            {ownedUtilities.length}/2
+                          </span>
+                        </button>
+                        {selectedGroup === 'utilities' && (
+                          <div className="p-2.5 space-y-2 bg-[#f4ede0]">
+                            {ownedUtilities.map((sp) => {
+                              const prop = state.properties[sp.id];
+                              const mortgageable = canMortgage(state, player.id, sp.id);
+                              const unmortgageable = canUnmortgage(state, player.id, sp.id);
+                              return (
+                                <div
+                                  key={sp.id}
+                                  className="rounded-lg bg-[#faf5eb] border border-[#8c6b48]/30 px-2.5 py-2 flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="font-display text-xs font-bold truncate">{sp.shortName}</p>
+                                    {prop.mortgaged && (
+                                      <span className="text-[9.5px] text-[#942622] font-semibold">Mortgaged</span>
+                                    )}
+                                  </div>
+                                  {mortgageable && (
+                                    <button
+                                      onClick={() => onMortgage(sp.id)}
+                                      className="px-2 py-1 bg-[#e8dfcf] hover:bg-[#dcd0ba] text-[#2b1f16] text-[10.5px] font-medium rounded-md border border-[#8c6b48]/40 cursor-pointer shrink-0"
+                                    >
+                                      Mortgage +{formatKwacha(sp.mortgageValue ?? 0)}
+                                    </button>
+                                  )}
+                                  {unmortgageable && (
+                                    <button
+                                      onClick={() => onUnmortgage(sp.id)}
+                                      className="px-2 py-1 bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] text-[10.5px] font-semibold rounded-md cursor-pointer shrink-0"
+                                    >
+                                      Redeem -{formatKwacha(getUnmortgageCost(sp))}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

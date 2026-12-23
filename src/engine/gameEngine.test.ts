@@ -7,10 +7,14 @@ import {
   createInitialGameState,
   declareBankruptcy,
   endTurn,
+  getColorGroupHouseTotal,
+  getNextBuildableSpaceInGroup,
+  getNextSellableSpaceInGroup,
   mortgageProperty,
   passAuction,
   placeAuctionBid,
   rollDiceAndMove,
+  sellHouse,
   startAuction,
 } from './gameEngine';
 import { runBotStep } from './botAI';
@@ -87,6 +91,39 @@ describe('Zambia Monopoly Engine', () => {
     state = declareBankruptcy(state, 'p-2');
     expect(state.phase).toBe('GAME_OVER');
     expect(state.winnerId).toBe('p-1');
+  });
+
+  it('selects next legal build and sell spaces evenly across a completed color set', () => {
+    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES);
+    state.properties[1] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+    state.properties[3] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+
+    expect(getColorGroupHouseTotal(state, 'brown')).toBe(0);
+    expect(getNextSellableSpaceInGroup(state, 'p-1', 'brown')).toBeNull();
+
+    // Build 1st house -> Chinsali (1)
+    const firstBuild = getNextBuildableSpaceInGroup(state, 'p-1', 'brown');
+    expect(firstBuild).toBe(1);
+    state = buildHouse(state, 'p-1', firstBuild!);
+    expect(getColorGroupHouseTotal(state, 'brown')).toBe(1);
+
+    // Build 2nd house -> Nakonde (3) due to even building rule
+    const secondBuild = getNextBuildableSpaceInGroup(state, 'p-1', 'brown');
+    expect(secondBuild).toBe(3);
+    state = buildHouse(state, 'p-1', secondBuild!);
+    expect(getColorGroupHouseTotal(state, 'brown')).toBe(2);
+
+    // Build 3rd house -> Chinsali (1) again (2 houses vs 1)
+    const thirdBuild = getNextBuildableSpaceInGroup(state, 'p-1', 'brown');
+    expect(thirdBuild).toBe(1);
+    state = buildHouse(state, 'p-1', thirdBuild!);
+    expect(getColorGroupHouseTotal(state, 'brown')).toBe(3);
+
+    // Next sellable must be Chinsali (1) because it has the highest count (2 vs 1)
+    const firstSell = getNextSellableSpaceInGroup(state, 'p-1', 'brown');
+    expect(firstSell).toBe(1);
+    state = sellHouse(state, 'p-1', firstSell!);
+    expect(getColorGroupHouseTotal(state, 'brown')).toBe(2);
   });
 
   it('allows AI bots to play a turn cleanly without crashing', () => {

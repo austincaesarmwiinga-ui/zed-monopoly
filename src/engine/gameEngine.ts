@@ -215,6 +215,44 @@ export function canSellHouse(state: GameState, playerId: string, spaceId: number
   return prop.houses === maxHouses;
 }
 
+/**
+ * Returns the next legal property spaceId in a color set where a house/hotel can be built
+ * under Monopoly's even-building rule (or null if none can be built right now).
+ */
+export function getNextBuildableSpaceInGroup(
+  state: GameState,
+  playerId: string,
+  group: ColorGroup,
+): number | null {
+  const groupIds = getGroupSpaceIds(group);
+  for (const id of groupIds) {
+    if (canBuildHouse(state, playerId, id)) return id;
+  }
+  return null;
+}
+
+/**
+ * Returns the next legal property spaceId in a color set where a house/hotel can be sold
+ * under Monopoly's even-selling rule (highest-built property first, or null if none).
+ */
+export function getNextSellableSpaceInGroup(
+  state: GameState,
+  playerId: string,
+  group: ColorGroup,
+): number | null {
+  const groupIds = [...getGroupSpaceIds(group)].reverse();
+  for (const id of groupIds) {
+    if (canSellHouse(state, playerId, id)) return id;
+  }
+  return null;
+}
+
+/** Total building units (1–4 = houses, 5 = hotel) across all properties in a color group. */
+export function getColorGroupHouseTotal(state: GameState, group: ColorGroup): number {
+  const groupIds = getGroupSpaceIds(group);
+  return groupIds.reduce((sum, id) => sum + (state.properties[id]?.houses ?? 0), 0);
+}
+
 export function canMortgage(state: GameState, playerId: string, spaceId: number): boolean {
   const space = ZAMBIA_BOARD[spaceId];
   const prop = state.properties[spaceId];

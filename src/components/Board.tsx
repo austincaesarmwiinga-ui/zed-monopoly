@@ -24,13 +24,19 @@ export interface ActiveDiceOverlay {
   throwVector?: DiceThrowVector | null;
 }
 
+export type BoardViewMode = '3d' | 'flat';
+export type BoardCameraEffect = 'none' | 'jail' | 'build';
+
 interface BoardProps {
   state: GameState;
+  viewMode: BoardViewMode;
   diceOverlay: ActiveDiceOverlay | null;
   canInteractiveRoll: boolean;
   onInteractiveThrow: (vector: DiceThrowVector) => void;
   movingToken: MovingTokenState | null;
   cameraFocusPos: number | null;
+  cameraEffect?: BoardCameraEffect;
+  flyingCardDeck?: 'chance' | 'chest' | null;
   landingSpaceId: number | null;
   activeNotice: TabletopNotice | null;
   passGoPopKey: number | null;
@@ -418,11 +424,14 @@ const CLUSTER_OFFSETS: Array<{ dx: number; dy: number }> = [
 
 export const Board: React.FC<BoardProps> = ({
   state,
+  viewMode,
   diceOverlay,
   canInteractiveRoll,
   onInteractiveThrow,
   movingToken,
   cameraFocusPos,
+  cameraEffect = 'none',
+  flyingCardDeck = null,
   landingSpaceId,
   activeNotice,
   passGoPopKey,
@@ -435,25 +444,63 @@ export const Board: React.FC<BoardProps> = ({
     : landingSpaceId ?? currentPlayer.position;
 
   const initialsByPlayer = buildPlayerInitials(state.players);
+  const is3D = viewMode === '3d';
 
-  // Native-Resolution Crisp Zoom & 6° Tilt:
+  // Native-Resolution Crisp 3D Tabletop Camera:
   // Board renders at 122% native layout resolution and rests at scale(0.8197).
-  // When zooming in on a moving token, it scales to true 1.0x (1:1 native pixels)
-  // so text, borders, and emblems stay razor-sharp with ZERO GPU upscaling blur!
+  // In 3D mode it rests at a warm 12° tabletop pitch with directional banking & swoops
+  // for dice rolls, token hops, house builds, and Jail slams — always zooming to crisp 1:1 native pixels.
+  const restTilt = is3D ? 12 : 0;
+  const restShiftY = is3D ? -1.4 : 0;
+
+  let activeTiltX = restTilt;
   let cameraStyle: React.CSSProperties = {
-    transform: 'perspective(1200px) rotateX(0deg) scale(0.8197) translate3d(0%, 0%, 0)',
+    transform: `perspective(1350px) rotateX(${restTilt}deg) rotateY(0deg) rotateZ(0deg) scale(0.8197) translate3d(0%, ${restShiftY}%, 0)`,
     transformOrigin: '50% 50%',
-    transition: `transform ${Math.round(500 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+    transition: `transform ${Math.round(520 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
   };
 
   if (cameraFocusPos !== null) {
     const pt = getSpaceCenterPercent(cameraFocusPos);
-    const panX = Math.max(-11, Math.min(11, (50 - pt.x) * 0.3));
-    const panY = Math.max(-11, Math.min(11, (50 - pt.y) * 0.3));
+    const panX = Math.max(-11.5, Math.min(11.5, (50 - pt.x) * 0.31));
+    const panY = Math.max(-11.5, Math.min(11.5, (50 - pt.y) * 0.31));
+    // Subtle 3D banking as camera tracks around the 4 sides of the board
+    const bankY = is3D ? Math.max(-4.5, Math.min(4.5, (pt.x - 50) * 0.095)) : 0;
+    const bankZ = is3D ? Math.max(-1.6, Math.min(1.6, (50 - pt.x) * 0.032)) : 0;
+    const pitchX =
+      cameraEffect === 'jail'
+        ? is3D
+          ? 21
+          : 8
+        : cameraEffect === 'build'
+          ? is3D
+            ? 19
+            : 7
+          : is3D
+            ? 17.5
+            : 6.5;
+    activeTiltX = pitchX;
     cameraStyle = {
-      transform: `perspective(1200px) rotateX(6deg) scale(1) translate3d(${panX.toFixed(2)}%, ${panY.toFixed(2)}%, 0)`,
+      transform: `perspective(1350px) rotateX(${pitchX}deg) rotateY(${bankY.toFixed(2)}deg) rotateZ(${bankZ.toFixed(2)}deg) scale(1) translate3d(${panX.toFixed(2)}%, ${panY.toFixed(2)}%, 0)`,
+      transformOrigin: '50% 50%',
+      transition: `transform ${Math.round(440 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+    };
+  } else if (diceOverlay) {
+    const rollPitch = is3D ? 15.5 : 4.5;
+    activeTiltX = rollPitch;
+    cameraStyle = {
+      transform: `perspective(1350px) rotateX(${rollPitch}deg) rotateY(0deg) rotateZ(0deg) scale(0.86) translate3d(0%, ${is3D ? -1.8 : -0.4}%, 0)`,
       transformOrigin: '50% 50%',
       transition: `transform ${Math.round(420 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
+    };
+  } else if (flyingCardDeck) {
+    const cardPitch = is3D ? 15 : 4;
+    const cardBank = is3D ? (flyingCardDeck === 'chest' ? -3 : 3) : 0;
+    activeTiltX = cardPitch;
+    cameraStyle = {
+      transform: `perspective(1350px) rotateX(${cardPitch}deg) rotateY(${cardBank}deg) scale(0.87) translate3d(0%, -1.2%, 0)`,
+      transformOrigin: '50% 50%',
+      transition: `transform ${Math.round(380 / speedMultiplier)}ms cubic-bezier(0.22, 1, 0.36, 1)`,
     };
   }
 
@@ -478,7 +525,9 @@ export const Board: React.FC<BoardProps> = ({
   return (
     <div className="w-full h-full aspect-square relative flex items-center justify-center overflow-visible">
       <div
-        className="w-[122%] h-[122%] shrink-0 aspect-square relative select-none board-wood-frame overflow-visible"
+        className={`w-[122%] h-[122%] shrink-0 aspect-square relative select-none board-wood-frame overflow-visible will-change-transform ${
+          is3D ? 'board-wood-frame-3d' : ''
+        } ${cameraEffect === 'jail' ? 'animate-board-jail-thud' : ''}`}
         style={cameraStyle}
       >
       <div className="monopoly-board w-full h-full relative overflow-visible">
@@ -529,7 +578,7 @@ export const Board: React.FC<BoardProps> = ({
           {/* Center Embossed Heritage Plaque */}
           <div
             className={`-rotate-45 flex flex-col items-center z-10 pointer-events-none transition-opacity duration-200 scale-[0.86] sm:scale-100 ${
-              diceOverlay || activeNotice || canInteractiveRoll ? 'opacity-20' : 'opacity-100'
+              diceOverlay || activeNotice || canInteractiveRoll || flyingCardDeck ? 'opacity-20' : 'opacity-100'
             }`}
           >
             <span className="text-[4.5px] sm:text-[7px] font-medium tracking-[0.16em] text-[#5e4733] mb-1">
@@ -634,8 +683,44 @@ export const Board: React.FC<BoardProps> = ({
             </div>
           )}
 
+          {/* 3D Flying Card Animation lifting off Community Chest or Chance Deck */}
+          {flyingCardDeck && (
+            <div
+              className="absolute inset-0 z-45 pointer-events-none flex items-center justify-center"
+              style={{ perspective: '950px' }}
+            >
+              <div
+                className={`w-[38%] aspect-[1.48/1] rounded-md shadow-[0_18px_36px_rgba(0,0,0,0.55)] border p-1.5 flex items-center justify-center ${
+                  flyingCardDeck === 'chest'
+                    ? 'bg-[#245163] border-[#c8d9df]/60 animate-card-fly-chest'
+                    : 'bg-[#b55c24] border-[#fae2cc]/65 animate-card-fly-chance'
+                }`}
+              >
+                <div className="w-full h-full border border-white/40 rounded-[3px] flex flex-col items-center justify-center">
+                  {flyingCardDeck === 'chest' ? (
+                    <>
+                      <EngravedChest className="w-5 h-5 sm:w-7 sm:h-7 [&_rect]:stroke-[#e6f1f5] [&_path]:stroke-[#e6f1f5]" />
+                      <span className="text-[7px] sm:text-[9px] font-semibold tracking-wider text-[#e8f2f5] mt-1">
+                        Community Chest
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-display text-lg sm:text-2xl font-bold text-[#fdf3e7] leading-none">
+                        ?
+                      </span>
+                      <span className="text-[7px] sm:text-[9px] font-semibold tracking-wider text-[#fdf3e7] mt-1">
+                        Chance
+                      </span>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Interactive Grab, Shake & Flick Dice Stage on human's Roll turn */}
-          {canInteractiveRoll && !diceOverlay && !activeNotice && (
+          {canInteractiveRoll && !diceOverlay && !activeNotice && !flyingCardDeck && (
             <InteractiveDiceReady
               lastDice={state.lastDice}
               onThrow={onInteractiveThrow}
@@ -831,7 +916,10 @@ export const Board: React.FC<BoardProps> = ({
         })}
 
         {/* ================= SCULPTED METAL FIGURINES LAYER ================= */}
-        <div className="absolute inset-0 pointer-events-none z-30">
+        <div
+          className="absolute inset-0 pointer-events-none z-30"
+          style={{ transformStyle: 'preserve-3d' }}
+        >
           {state.players
             .filter((p) => !p.bankrupt)
             .map((p) => {
@@ -847,6 +935,8 @@ export const Board: React.FC<BoardProps> = ({
               const isActive = p.id === currentPlayer.id;
 
               const moveTransMs = isMoving ? Math.round(movingToken.hopDurationMs * 0.86) : 260;
+              // Stand figurines upright relative to the tilted 3D tabletop
+              const counterTilt = is3D ? Math.min(18, activeTiltX) : 0;
 
               return (
                 <div
@@ -854,11 +944,13 @@ export const Board: React.FC<BoardProps> = ({
                   style={{
                     left: `${(center.x + offset.dx).toFixed(2)}%`,
                     top: `${(center.y + offset.dy).toFixed(2)}%`,
-                    transition: `left ${moveTransMs}ms cubic-bezier(0.25, 0.46, 0.45, 0.94), top ${moveTransMs}ms cubic-bezier(0.25, 0.46, 0.45, 0.94)`,
+                    transform: `translate3d(-50%, -50%, ${is3D ? '4px' : '0px'}) rotateX(${(-counterTilt).toFixed(1)}deg)`,
+                    transformOrigin: '50% 85%',
+                    transition: `left ${moveTransMs}ms cubic-bezier(0.25, 0.46, 0.45, 0.94), top ${moveTransMs}ms cubic-bezier(0.25, 0.46, 0.45, 0.94), transform 420ms cubic-bezier(0.22, 1, 0.36, 1)`,
                     zIndex: isMoving ? 40 : isActive ? 35 : 30,
-                    willChange: 'left, top',
+                    willChange: 'left, top, transform',
                   }}
-                  className="absolute -translate-x-1/2 -translate-y-1/2"
+                  className="absolute"
                 >
                   <div
                     key={isMoving ? `hop-${movingToken.stepKey}` : 'idle'}

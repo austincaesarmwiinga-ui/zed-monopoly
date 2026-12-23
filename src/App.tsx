@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Box,
   ChevronLeft,
   ChevronRight,
   Dices,
@@ -18,14 +19,20 @@ import {
   X,
 } from 'lucide-react';
 import { ActionModals } from './components/ActionModals';
-import { ActiveDiceOverlay, Board, MovingTokenState } from './components/Board';
+import {
+  ActiveDiceOverlay,
+  Board,
+  BoardCameraEffect,
+  BoardViewMode,
+  MovingTokenState,
+} from './components/Board';
 import { DeedModal } from './components/DeedModal';
 import { DiceThrowVector } from './components/Dice3D';
 import { PlayerHudCard } from './components/PlayerHudCard';
 import { PropertiesModal } from './components/PropertiesModal';
 import { SetupScreen } from './components/SetupScreen';
 import { TradeModal } from './components/TradeModal';
-import { JAIL_BAIL, ZAMBIA_TOKENS, formatKwacha } from './data/zambiaBoard';
+import { JAIL_BAIL, ZAMBIA_BOARD, ZAMBIA_TOKENS, formatKwacha } from './data/zambiaBoard';
 import { runBotStep } from './engine/botAI';
 import {
   buildHouse,
@@ -51,17 +58,32 @@ import { soundManager } from './utils/sound';
 import { clearSavedGameState, loadGameState, saveGameState } from './utils/storage';
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+const VIEW_MODE_KEY = 'zambia_monopoly_view_mode_v1';
+
+function loadViewMode(): BoardViewMode {
+  try {
+    const raw = window.localStorage.getItem(VIEW_MODE_KEY);
+    if (raw === 'flat' || raw === '3d') return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return '3d';
+}
 
 function useViewportLayout() {
   const getLayout = () => {
     if (typeof window === 'undefined') {
-      return { isPhoneLandscape: false, isPhonePortrait: false };
+      return { isPhoneLandscape: false, isPhonePortrait: false, isDesktop: true };
     }
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const isPhoneLandscape = w > h && h <= 540;
+    const isPhonePortrait = h >= w && w < 640;
+    const isDesktop = !isPhoneLandscape && !isPhonePortrait && w >= 768 && h > 540;
     return {
-      isPhoneLandscape: w > h && h <= 540,
-      isPhonePortrait: h >= w && w < 640,
+      isPhoneLandscape,
+      isPhonePortrait,
+      isDesktop,
     };
   };
 
@@ -81,7 +103,7 @@ function useViewportLayout() {
 }
 
 export function App() {
-  const { isPhoneLandscape, isPhonePortrait } = useViewportLayout();
+  const { isPhoneLandscape, isPhonePortrait, isDesktop } = useViewportLayout();
   const [dismissRotatePrompt, setDismissRotatePrompt] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -89,13 +111,17 @@ export function App() {
   const [hasSavedGame, setHasSavedGame] = useState<boolean>(() => Boolean(loadGameState()));
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => soundManager.sfxEnabled);
   const [drumsEnabled, setDrumsEnabled] = useState<boolean>(() => soundManager.drumsEnabled);
+  const [drumVolume, setDrumVolume] = useState<number>(() => soundManager.drumVolume);
+  const [viewMode, setViewMode] = useState<BoardViewMode>(() => loadViewMode());
   const [speedMultiplier, setSpeedMultiplier] = useState<1 | 2>(1);
 
-  // Physics dice, weighted token hops, zoom-tilt camera & tabletop event slip states
+  // Physics dice, weighted token hops, 3D camera swoops, flying cards & tabletop event slip states
   const [isAnimatingRoll, setIsAnimatingRoll] = useState(false);
   const [diceOverlay, setDiceOverlay] = useState<ActiveDiceOverlay | null>(null);
   const [movingToken, setMovingToken] = useState<MovingTokenState | null>(null);
   const [cameraFocusPos, setCameraFocusPos] = useState<number | null>(null);
+  const [cameraEffect, setCameraEffect] = useState<BoardCameraEffect>('none');
+  const [flyingCardDeck, setFlyingCardDeck] = useState<'chance' | 'chest' | null>(null);
   const [landingSpaceId, setLandingSpaceId] = useState<number | null>(null);
   const [activeNotice, setActiveNotice] = useState<TabletopNotice | null>(null);
   const [passGoPopKey, setPassGoPopKey] = useState<number | null>(null);
@@ -169,11 +195,22 @@ export function App() {
     }
   }, [gameState?.phase, gameState?.currentPlayerIndex, gameState?.turnNumber]);
 
-  // Play distinct organic acoustic foley on engine events
+  // Play distinct organic acoustic foley & trigger 3D Jail camera swoop on engine events
   useEffect(() => {
     if (!gameState?.lastEvent) return;
     const ev = gameState.lastEvent.type;
     if (ev === 'roll') return;
+
+    if (ev === 'jail') {
+      setCameraFocusPos(10);
+      setCameraEffect('jail');
+      const timer = window.setTimeout(() => {
+        setCameraFocusPos(null);
+        setCameraEffect('none');
+      }, Math.round(740 / speedRef.current));
+      soundManager.play('jail');
+      return () => window.clearTimeout(timer);
+    }
 
     if (ev === 'rent') {
       const recipientId = gameState.lastNotice?.toPlayerId;
@@ -317,12 +354,25 @@ export function App() {
       }
 
       // 4. Readable landing beat while zoomed in
-      await wait(Math.round(560 / spd));
+      await wait(Math.round(520 / spd));
       if (animSessionRef.current !== sessionId) return;
+
+      // 4b. If landing on Chance or Community Chest, lift & flip a 3D card right off its deck!
+      const landedSpace = ZAMBIA_BOARD[currentPos];
+      if (landedSpace.type === 'chance' || landedSpace.type === 'chest') {
+        setCameraFocusPos(null);
+        setMovingToken(null);
+        setFlyingCardDeck(landedSpace.type);
+        soundManager.playCardFlip();
+        await wait(Math.round(480 / spd));
+        if (animSessionRef.current !== sessionId) return;
+        setFlyingCardDeck(null);
+      }
     }
 
     // 5. Smoothly zoom back out to full tabletop overview & commit rolled state
     setCameraFocusPos(null);
+    setCameraEffect('none');
     setMovingToken(null);
     setIsAnimatingRoll(false);
     setGameState((prev) => (prev ? rollDiceAndMove(prev, [d1, d2]) : prev));
@@ -391,9 +441,34 @@ export function App() {
     setDiceOverlay(null);
     setMovingToken(null);
     setCameraFocusPos(null);
+    setCameraEffect('none');
+    setFlyingCardDeck(null);
     setLandingSpaceId(null);
     setActiveNotice(null);
     setPassGoPopKey(null);
+  };
+
+  const triggerBuildCameraSwoop = (spaceId: number) => {
+    if (isAnimatingRoll) return;
+    setCameraFocusPos(spaceId);
+    setCameraEffect('build');
+    setLandingSpaceId(spaceId);
+    window.setTimeout(() => {
+      setCameraFocusPos((cur) => (cur === spaceId ? null : cur));
+      setCameraEffect((cur) => (cur === 'build' ? 'none' : cur));
+    }, Math.round(680 / speedRef.current));
+  };
+
+  const handleBuildHouse = (spaceId: number) => {
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const active = prev.players[prev.currentPlayerIndex];
+      const next = buildHouse(prev, active.id, spaceId);
+      if (next !== prev) {
+        triggerBuildCameraSwoop(spaceId);
+      }
+      return next;
+    });
   };
 
   const toggleSfx = () => {
@@ -408,6 +483,28 @@ export function App() {
     setDrumsEnabled(next);
     soundManager.setDrumsEnabled(next);
     soundManager.playUiTick();
+  };
+
+  const handleDrumVolumeChange = (vol: number) => {
+    setDrumVolume(vol);
+    soundManager.setDrumVolume(vol);
+    if (vol > 0 && !drumsEnabled) {
+      setDrumsEnabled(true);
+      soundManager.setDrumsEnabled(true);
+    }
+  };
+
+  const toggleViewMode = () => {
+    soundManager.playUiTick();
+    setViewMode((prev) => {
+      const next: BoardViewMode = prev === '3d' ? 'flat' : '3d';
+      try {
+        window.localStorage.setItem(VIEW_MODE_KEY, next);
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
   };
 
   const handleStartGame = (configs: PlayerSetupConfig[], rules: HouseRules) => {
@@ -498,32 +595,10 @@ export function App() {
                 setShowSettings(true);
               }}
               className="w-8 h-8 rounded-lg bg-[#241912] border border-[#f5efe6]/12 text-[#e8d9c8] flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
-              aria-label="Menu"
+              aria-label="Settings"
+              title="Settings"
             >
               <Settings className="w-4 h-4" strokeWidth={1.6} />
-            </button>
-            <button
-              onClick={toggleDrums}
-              className={`w-8 h-8 rounded-lg border flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
-                drumsEnabled
-                  ? 'bg-[#2e2017] border-[#c87d44]/55 text-[#e6be8a]'
-                  : 'bg-[#1c130e] border-[#f5efe6]/10 text-[#7c6d5f]'
-              }`}
-              title={drumsEnabled ? 'Mute background drums' : 'Enable background drums'}
-              aria-label="Toggle background drums"
-            >
-              <Drum className="w-4 h-4" strokeWidth={1.6} />
-            </button>
-            <button
-              onClick={() => setSpeedMultiplier((s) => (s === 1 ? 2 : 1))}
-              className={`h-8 px-2 rounded-lg font-mono-num text-[11px] font-semibold border cursor-pointer transition-colors ${
-                speedMultiplier === 2
-                  ? 'bg-[#c47438] text-[#170f0a] border-[#d48244]'
-                  : 'bg-[#241912] text-[#e8d9c8] border-[#f5efe6]/12'
-              }`}
-              title="Toggle 1x / 2x speed"
-            >
-              {speedMultiplier}x
             </button>
           </div>
 
@@ -580,81 +655,37 @@ export function App() {
         }`}
       >
         <div className={isPhoneLandscape ? 'space-y-1.5' : 'space-y-2'}>
-          {/* Quick Utility Row: Menu, Drums, SFX, Fullscreen, Speed */}
-          <div className="flex items-center gap-1 flex-wrap">
+          {/* Unified Utility Row: Settings (plus Maximize on PC/Desktop only) */}
+          <div className="flex items-center gap-1.5">
             <button
               onClick={() => {
                 soundManager.playUiTick();
                 setShowSettings(true);
               }}
               className={`${
-                isPhoneLandscape ? 'w-7 h-7' : 'w-8.5 h-8.5'
-              } rounded-lg bg-[#241912] hover:bg-[#302218] border border-[#f5efe6]/12 text-[#e8d9c8] flex items-center justify-center cursor-pointer transition-colors`}
-              title="Game Menu"
+                isPhoneLandscape ? 'h-7 px-2.5 text-[11px]' : 'flex-1 h-8.5 px-3 text-xs'
+              } rounded-lg bg-[#241912] hover:bg-[#302218] border border-[#f5efe6]/12 text-[#e8d9c8] flex items-center justify-center gap-1.5 cursor-pointer transition-colors`}
+              title="Settings"
+              aria-label="Settings"
             >
               <Settings className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
+              <span className="font-medium">Settings</span>
             </button>
 
-            <button
-              onClick={toggleDrums}
-              className={`${
-                isPhoneLandscape ? 'w-7 h-7' : 'w-8.5 h-8.5'
-              } rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                drumsEnabled
-                  ? 'bg-[#2e2017] border-[#c87d44]/55 text-[#e6be8a]'
-                  : 'bg-[#1c130e] border-[#f5efe6]/10 text-[#7c6d5f] hover:text-[#b8a999]'
-              }`}
-              title={drumsEnabled ? 'Background drums on' : 'Background drums off'}
-            >
-              <Drum className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
-            </button>
-
-            <button
-              onClick={toggleSfx}
-              className={`${
-                isPhoneLandscape ? 'w-7 h-7' : 'w-8.5 h-8.5'
-              } rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                sfxEnabled
-                  ? 'bg-[#241912] border-[#f5efe6]/12 text-[#e8d9c8]'
-                  : 'bg-[#1c130e] border-[#f5efe6]/10 text-[#7c6d5f]'
-              }`}
-              title={sfxEnabled ? 'Sound effects on' : 'Sound effects muted'}
-            >
-              {sfxEnabled ? (
-                <Volume2 className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
-              ) : (
-                <VolumeX className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
-              )}
-            </button>
-
-            <button
-              onClick={toggleFullscreen}
-              className={`${
-                isPhoneLandscape ? 'w-7 h-7' : 'w-8.5 h-8.5'
-              } rounded-lg bg-[#241912] hover:bg-[#302218] border border-[#f5efe6]/12 text-[#e8d9c8] flex items-center justify-center cursor-pointer transition-colors`}
-              title={isFullscreen ? 'Exit fullscreen' : 'Fullscreen tabletop'}
-            >
-              {isFullscreen ? (
-                <Minimize2 className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
-              ) : (
-                <Maximize2 className={isPhoneLandscape ? 'w-3.5 h-3.5' : 'w-4 h-4'} strokeWidth={1.6} />
-              )}
-            </button>
-
-            <button
-              onClick={() => setSpeedMultiplier((s) => (s === 1 ? 2 : 1))}
-              className={`${
-                isPhoneLandscape ? 'h-7 px-1.5 text-[10px]' : 'h-8.5 px-2 text-xs'
-              } rounded-lg font-mono-num font-semibold flex items-center gap-0.5 border cursor-pointer transition-colors ${
-                speedMultiplier === 2
-                  ? 'bg-[#c47438] text-[#170f0a] border-[#d48244]'
-                  : 'bg-[#241912] hover:bg-[#302218] text-[#e8d9c8] border-[#f5efe6]/12'
-              }`}
-              title="Toggle 1x / 2x speed"
-            >
-              <FastForward className="w-3 h-3" strokeWidth={1.6} />
-              {speedMultiplier}x
-            </button>
+            {isDesktop && (
+              <button
+                onClick={toggleFullscreen}
+                className="w-8.5 h-8.5 shrink-0 rounded-lg bg-[#241912] hover:bg-[#302218] border border-[#f5efe6]/12 text-[#e8d9c8] flex items-center justify-center cursor-pointer transition-colors"
+                title={isFullscreen ? 'Exit fullscreen' : 'Maximize tabletop'}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Maximize tabletop'}
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" strokeWidth={1.6} />
+                ) : (
+                  <Maximize2 className="w-4 h-4" strokeWidth={1.6} />
+                )}
+              </button>
+            )}
           </div>
 
           {/* Tabletop Actions — always full-width stacked so labels never truncate */}
@@ -815,11 +846,14 @@ export function App() {
         <div className="board-slot aspect-square flex items-center justify-center overflow-visible">
           <Board
             state={gameState}
+            viewMode={viewMode}
             diceOverlay={diceOverlay}
             canInteractiveRoll={isHumanTurn && gameState.phase === 'ROLL' && !isAnimatingRoll}
             onInteractiveThrow={(vector) => handleHumanRoll(vector)}
             movingToken={movingToken}
             cameraFocusPos={cameraFocusPos}
+            cameraEffect={cameraEffect}
+            flyingCardDeck={flyingCardDeck}
             landingSpaceId={landingSpaceId}
             activeNotice={activeNotice}
             passGoPopKey={passGoPopKey}
@@ -1044,7 +1078,7 @@ export function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-[#1b120d] border-b border-[#f5efe6]/10 px-4 py-3.5 flex items-center justify-between">
-              <span className="font-display font-semibold text-sm text-[#f5efe6]">Table menu</span>
+              <span className="font-display font-semibold text-sm text-[#f5efe6]">Settings</span>
               <button
                 onClick={() => setShowSettings(false)}
                 className="p-1 text-[#a69584] hover:text-[#f5efe6] hover:bg-[#f5efe6]/10 rounded-lg cursor-pointer"
@@ -1052,89 +1086,150 @@ export function App() {
                 <X className="w-4.5 h-4.5" strokeWidth={1.6} />
               </button>
             </div>
-            <div className="p-4 space-y-2">
-              <button
-                onClick={toggleDrums}
-                className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
-              >
-                <span className="flex items-center gap-2">
-                  <Drum className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
-                  Ngoma background drums
-                </span>
-                <span className={`font-mono-num text-[11px] ${drumsEnabled ? 'text-[#6ed198]' : 'text-[#8c7b6b]'}`}>
-                  {drumsEnabled ? 'On' : 'Off'}
-                </span>
-              </button>
+            <div className="p-4 space-y-2.5 max-h-[82vh] overflow-y-auto thin-scroll">
+              {/* Audio Controls */}
+              <div className="space-y-2">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9c8c7c] px-1">
+                  Audio
+                </p>
 
-              <button
-                onClick={toggleSfx}
-                className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
-              >
-                <span className="flex items-center gap-2">
-                  {sfxEnabled ? (
-                    <Volume2 className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
-                  ) : (
-                    <VolumeX className="w-4 h-4 text-[#8c7b6b]" strokeWidth={1.6} />
-                  )}
-                  Tabletop sound effects
-                </span>
-                <span className={`font-mono-num text-[11px] ${sfxEnabled ? 'text-[#6ed198]' : 'text-[#8c7b6b]'}`}>
-                  {sfxEnabled ? 'On' : 'Off'}
-                </span>
-              </button>
+                <div className="rounded-xl bg-[#1b130e] border border-[#f5efe6]/10 overflow-hidden">
+                  <button
+                    onClick={toggleDrums}
+                    className="w-full py-2.5 px-3.5 hover:bg-[#2b1e16] text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Drum className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
+                      Ngoma background drums
+                    </span>
+                    <span className={`font-mono-num text-[11px] ${drumsEnabled ? 'text-[#6ed198]' : 'text-[#8c7b6b]'}`}>
+                      {drumsEnabled ? 'On' : 'Off'}
+                    </span>
+                  </button>
 
-              <button
-                onClick={toggleFullscreen}
-                className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
-              >
-                <span className="flex items-center gap-2">
-                  {isFullscreen ? (
-                    <Minimize2 className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
-                  ) : (
-                    <Maximize2 className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
-                  )}
-                  Fullscreen mode
-                </span>
-                <span className="font-mono-num text-[11px] text-[#e6be8a]">
-                  {isFullscreen ? 'On' : 'Off'}
-                </span>
-              </button>
+                  <div className="px-3.5 pb-2.5 pt-1 border-t border-[#f5efe6]/6 flex items-center gap-2.5">
+                    <span className="text-[11px] text-[#a69584] shrink-0">Volume</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={Math.round(drumVolume * 100)}
+                      onChange={(e) => handleDrumVolumeChange(Number(e.target.value) / 100)}
+                      className="flex-1 accent-[#c87d44] cursor-pointer h-1.5"
+                      aria-label="Drum volume"
+                    />
+                    <span className="font-mono-num text-[10.5px] text-[#e6be8a] w-8 text-right">
+                      {Math.round(drumVolume * 100)}%
+                    </span>
+                  </div>
+                </div>
 
-              <button
-                onClick={() => setSpeedMultiplier((s) => (s === 1 ? 2 : 1))}
-                className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
-              >
-                <span>Animation speed</span>
-                <span className="font-mono-num font-semibold text-[#e6be8a]">{speedMultiplier}x</span>
-              </button>
+                <button
+                  onClick={toggleSfx}
+                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    {sfxEnabled ? (
+                      <Volume2 className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
+                    ) : (
+                      <VolumeX className="w-4 h-4 text-[#8c7b6b]" strokeWidth={1.6} />
+                    )}
+                    Tabletop sound effects
+                  </span>
+                  <span className={`font-mono-num text-[11px] ${sfxEnabled ? 'text-[#6ed198]' : 'text-[#8c7b6b]'}`}>
+                    {sfxEnabled ? 'On' : 'Off'}
+                  </span>
+                </button>
+              </div>
 
-              <button
-                onClick={() => {
-                  cancelAnimations();
-                  setShowSettings(false);
-                  setGameState(null);
-                }}
-                className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#e8d9c8] flex items-center justify-between cursor-pointer transition-colors"
-              >
-                <span>Back to setup (auto-saved)</span>
-                <RotateCcw className="w-4 h-4 text-[#a69584]" strokeWidth={1.6} />
-              </button>
+              {/* Tabletop & Display Controls */}
+              <div className="space-y-2 pt-1">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9c8c7c] px-1">
+                  Tabletop &amp; Motion
+                </p>
 
-              <button
-                onClick={() => {
-                  if (window.confirm('Reset and start a brand new game?')) handleNewGame();
-                }}
-                className="w-full py-2.5 px-3.5 rounded-xl bg-[#361916] hover:bg-[#47211d] border border-[#b8463e]/35 text-[#f09e97] font-medium text-xs cursor-pointer transition-colors"
-              >
-                Reset saved match
-              </button>
+                <button
+                  onClick={toggleViewMode}
+                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <Box className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
+                    Tabletop camera
+                  </span>
+                  <span className="font-mono-num font-semibold text-[11px] text-[#e6be8a]">
+                    {viewMode === '3d' ? '3D Tilt' : 'Flat'}
+                  </span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    soundManager.playUiTick();
+                    setSpeedMultiplier((s) => (s === 1 ? 2 : 1));
+                  }}
+                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <FastForward className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
+                    Animation speed
+                  </span>
+                  <span className="font-mono-num font-semibold text-[11px] text-[#e6be8a]">
+                    {speedMultiplier}x
+                  </span>
+                </button>
+
+                <button
+                  onClick={toggleFullscreen}
+                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#f5efe6] flex items-center justify-between cursor-pointer transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    {isFullscreen ? (
+                      <Minimize2 className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
+                    ) : (
+                      <Maximize2 className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.6} />
+                    )}
+                    Fullscreen mode
+                  </span>
+                  <span className="font-mono-num text-[11px] text-[#e6be8a]">
+                    {isFullscreen ? 'On' : 'Off'}
+                  </span>
+                </button>
+              </div>
+
+              {/* Match Controls */}
+              <div className="space-y-2 pt-1">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9c8c7c] px-1">
+                  Match
+                </p>
+
+                <button
+                  onClick={() => {
+                    cancelAnimations();
+                    setShowSettings(false);
+                    setGameState(null);
+                  }}
+                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#e8d9c8] flex items-center justify-between cursor-pointer transition-colors"
+                >
+                  <span>Back to setup (auto-saved)</span>
+                  <RotateCcw className="w-4 h-4 text-[#a69584]" strokeWidth={1.6} />
+                </button>
+
+                <button
+                  onClick={() => {
+                    if (window.confirm('Reset and start a brand new game?')) handleNewGame();
+                  }}
+                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#361916] hover:bg-[#47211d] border border-[#b8463e]/35 text-[#f09e97] font-medium text-xs cursor-pointer transition-colors"
+                >
+                  Reset saved match
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
 
       {/* ================= GAMEPLAY OVERLAY MODALS ================= */}
-      {!isAnimatingRoll && (
+      {!isAnimatingRoll && !flyingCardDeck && (
         <ActionModals
           state={gameState}
           onBuy={() => setGameState((prev) => (prev ? buyCurrentProperty(prev) : prev))}
@@ -1158,9 +1253,7 @@ export function App() {
           state={gameState}
           spaceId={selectedSpaceId}
           onClose={() => setSelectedSpaceId(null)}
-          onBuildHouse={(id) =>
-            setGameState((prev) => (prev ? buildHouse(prev, currentPlayer.id, id) : prev))
-          }
+          onBuildHouse={handleBuildHouse}
           onSellHouse={(id) =>
             setGameState((prev) => (prev ? sellHouse(prev, currentPlayer.id, id) : prev))
           }
@@ -1177,9 +1270,7 @@ export function App() {
         <PropertiesModal
           state={gameState}
           onClose={() => setShowProperties(false)}
-          onBuildHouse={(id) =>
-            setGameState((prev) => (prev ? buildHouse(prev, currentPlayer.id, id) : prev))
-          }
+          onBuildHouse={handleBuildHouse}
           onSellHouse={(id) =>
             setGameState((prev) => (prev ? sellHouse(prev, currentPlayer.id, id) : prev))
           }

@@ -20,6 +20,7 @@ const AUDIO_PREFS_KEY = 'zambia_monopoly_audio_v2';
 interface AudioPrefs {
   sfxEnabled: boolean;
   drumsEnabled: boolean;
+  drumVolume: number;
 }
 
 function loadAudioPrefs(): AudioPrefs {
@@ -30,12 +31,16 @@ function loadAudioPrefs(): AudioPrefs {
       return {
         sfxEnabled: parsed.sfxEnabled ?? true,
         drumsEnabled: parsed.drumsEnabled ?? true,
+        drumVolume:
+          typeof parsed.drumVolume === 'number'
+            ? Math.max(0, Math.min(1, parsed.drumVolume))
+            : 0.65,
       };
     }
   } catch {
     // Ignore storage access errors
   }
-  return { sfxEnabled: true, drumsEnabled: true };
+  return { sfxEnabled: true, drumsEnabled: true, drumVolume: 0.65 };
 }
 
 function saveAudioPrefs(prefs: AudioPrefs): void {
@@ -49,8 +54,8 @@ function saveAudioPrefs(prefs: AudioPrefs): void {
 /**
  * Tactile Tabletop Acoustic Foley & Adaptive Zambian Ngoma Percussion Engine.
  * Zero external samples required — runs 100% offline with warm wooden-room
- * convolution reverb, filtered noise transients, silimba/marimba chimes,
- * and a subtle organic 12/8 ngoma + hosho groove.
+ * convolution reverb, smooth stretched-hide ngoma synthesis, silimba chimes,
+ * and an organic 12/8 ngoma + subtle hosho groove.
  */
 class SoundManager {
   private ctx: AudioContext | null = null;
@@ -62,6 +67,7 @@ class SoundManager {
 
   public sfxEnabled = true;
   public drumsEnabled = true;
+  public drumVolume = 0.65;
 
   // Backward-compatible mute getter/setter
   get muted(): boolean {
@@ -76,13 +82,18 @@ class SoundManager {
   private nextStepTime = 0;
   private stepIndex = 0;
   private isPlayingDrums = false;
-  private baseDrumVolume = 0.24;
+  private readonly maxDrumGain = 0.44;
+
+  private get targetDrumGain(): number {
+    return this.drumsEnabled ? Math.max(0, Math.min(1, this.drumVolume)) * this.maxDrumGain : 0;
+  }
 
   constructor() {
     if (typeof window !== 'undefined') {
       const prefs = loadAudioPrefs();
       this.sfxEnabled = prefs.sfxEnabled;
       this.drumsEnabled = prefs.drumsEnabled;
+      this.drumVolume = prefs.drumVolume;
     }
   }
 
@@ -100,11 +111,11 @@ class SoundManager {
 
       // Gentle master glue compressor so drums & foley sit naturally together
       const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -16;
-      comp.knee.value = 18;
-      comp.ratio.value = 3;
-      comp.attack.value = 0.008;
-      comp.release.value = 0.16;
+      comp.threshold.value = -14;
+      comp.knee.value = 20;
+      comp.ratio.value = 2.6;
+      comp.attack.value = 0.012;
+      comp.release.value = 0.18;
 
       const master = ctx.createGain();
       master.gain.value = 0.92;
@@ -112,32 +123,42 @@ class SoundManager {
       const sfx = ctx.createGain();
       sfx.gain.value = this.sfxEnabled ? 0.9 : 0;
 
-      // Warm low-pass on music bus so drums sit softly underneath gameplay
+      // Warm wooden body tone shaping on the ngoma bus (zero harsh upper-mid screech)
+      const musicWarmth = ctx.createBiquadFilter();
+      musicWarmth.type = 'lowshelf';
+      musicWarmth.frequency.value = 145;
+      musicWarmth.gain.value = 3.2;
+
       const musicFilter = ctx.createBiquadFilter();
       musicFilter.type = 'lowpass';
-      musicFilter.frequency.value = 2800;
-      musicFilter.Q.value = 0.5;
+      musicFilter.frequency.value = 2100;
+      musicFilter.Q.value = 0.55;
 
       const music = ctx.createGain();
-      music.gain.value = this.drumsEnabled ? this.baseDrumVolume : 0;
+      music.gain.value = this.targetDrumGain;
 
-      // Short wooden-room convolution reverb
+      // Smooth warm wooden-room convolution reverb (low-passed IR, zero white-noise grit)
       const convolver = ctx.createConvolver();
-      convolver.buffer = this.createWoodRoomIR(ctx, 0.44);
+      convolver.buffer = this.createWoodRoomIR(ctx, 0.36);
 
       const reverbSend = ctx.createGain();
-      reverbSend.gain.value = 0.22;
+      reverbSend.gain.value = 0.16;
+
+      const musicReverbSend = ctx.createGain();
+      musicReverbSend.gain.value = 0.08;
 
       const reverbFilter = ctx.createBiquadFilter();
       reverbFilter.type = 'lowpass';
-      reverbFilter.frequency.value = 2400;
+      reverbFilter.frequency.value = 1550;
 
       sfx.connect(master);
       sfx.connect(reverbSend);
 
-      music.connect(musicFilter);
+      music.connect(musicWarmth);
+      musicWarmth.connect(musicFilter);
       musicFilter.connect(master);
-      musicFilter.connect(reverbSend);
+      musicFilter.connect(musicReverbSend);
+      musicReverbSend.connect(convolver);
 
       reverbSend.connect(convolver);
       convolver.connect(reverbFilter);
@@ -150,7 +171,7 @@ class SoundManager {
       this.sfxGain = sfx;
       this.musicGain = music;
       this.reverbSend = reverbSend;
-      this.noiseBuffer = this.createPinkNoiseBuffer(ctx, 1.6);
+      this.noiseBuffer = this.createPinkNoiseBuffer(ctx, 1.8);
     }
 
     if (this.ctx.state === 'suspended') {
@@ -192,12 +213,15 @@ class SoundManager {
     const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) {
       const data = buffer.getChannelData(ch);
+      let lp = 0;
       for (let i = 0; i < length; i++) {
         const t = i / length;
-        // Early wood reflection + smooth exponential room tail
-        const early = i < ctx.sampleRate * 0.018 ? 0.5 : 1;
-        const decay = Math.pow(1 - t, 2.8) * early;
-        data[i] = (Math.random() * 2 - 1) * decay * 0.45;
+        // Smooth fade-in + dark wooden decay with 1-pole lowpass so IR never sounds gritty
+        const fadeIn = Math.min(1, i / (ctx.sampleRate * 0.008));
+        const decay = Math.pow(1 - t, 3.2) * fadeIn;
+        const white = Math.random() * 2 - 1;
+        lp = lp * 0.82 + white * 0.18;
+        data[i] = lp * decay * 0.55;
       }
     }
     return buffer;
@@ -214,7 +238,11 @@ class SoundManager {
 
   public setSfxEnabled(enabled: boolean): void {
     this.sfxEnabled = enabled;
-    saveAudioPrefs({ sfxEnabled: this.sfxEnabled, drumsEnabled: this.drumsEnabled });
+    saveAudioPrefs({
+      sfxEnabled: this.sfxEnabled,
+      drumsEnabled: this.drumsEnabled,
+      drumVolume: this.drumVolume,
+    });
     if (this.ctx && this.sfxGain) {
       const now = this.ctx.currentTime;
       this.sfxGain.gain.cancelScheduledValues(now);
@@ -224,13 +252,17 @@ class SoundManager {
 
   public setDrumsEnabled(enabled: boolean): void {
     this.drumsEnabled = enabled;
-    saveAudioPrefs({ sfxEnabled: this.sfxEnabled, drumsEnabled: this.drumsEnabled });
+    saveAudioPrefs({
+      sfxEnabled: this.sfxEnabled,
+      drumsEnabled: this.drumsEnabled,
+      drumVolume: this.drumVolume,
+    });
     const ctx = this.ensureGraph();
     if (!ctx || !this.musicGain) return;
     const now = ctx.currentTime;
     this.musicGain.gain.cancelScheduledValues(now);
     if (enabled) {
-      this.musicGain.gain.setTargetAtTime(this.baseDrumVolume, now, 0.18);
+      this.musicGain.gain.setTargetAtTime(this.targetDrumGain, now, 0.18);
       if (!this.isPlayingDrums) this.startDrums();
     } else {
       this.musicGain.gain.setTargetAtTime(0, now, 0.12);
@@ -238,18 +270,34 @@ class SoundManager {
     }
   }
 
+  public setDrumVolume(volume: number): void {
+    const clamped = Math.max(0, Math.min(1, volume));
+    this.drumVolume = clamped;
+    saveAudioPrefs({
+      sfxEnabled: this.sfxEnabled,
+      drumsEnabled: this.drumsEnabled,
+      drumVolume: this.drumVolume,
+    });
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.musicGain) return;
+    const now = ctx.currentTime;
+    this.musicGain.gain.cancelScheduledValues(now);
+    this.musicGain.gain.setTargetAtTime(this.targetDrumGain, now, 0.05);
+  }
+
   public setMood(nextMood: DrumMood): void {
     this.mood = nextMood;
   }
 
   /** Smoothly duck the background drums for a moment so key foley reads clearly */
-  private duckDrums(depth = 0.58, holdSec = 0.45): void {
+  private duckDrums(depth = 0.62, holdSec = 0.45): void {
     if (!this.ctx || !this.musicGain || !this.drumsEnabled) return;
     const now = this.ctx.currentTime;
-    const target = this.baseDrumVolume * depth;
+    const base = this.targetDrumGain;
+    const target = base * depth;
     this.musicGain.gain.cancelScheduledValues(now);
-    this.musicGain.gain.setTargetAtTime(target, now, 0.03);
-    this.musicGain.gain.setTargetAtTime(this.baseDrumVolume, now + holdSec, 0.28);
+    this.musicGain.gain.setTargetAtTime(target, now, 0.035);
+    this.musicGain.gain.setTargetAtTime(base, now + holdSec, 0.28);
   }
 
   // =========================================================================
@@ -267,32 +315,40 @@ class SoundManager {
 
     if (this.musicGain) {
       this.musicGain.gain.cancelScheduledValues(ctx.currentTime);
-      this.musicGain.gain.setValueAtTime(0.001, ctx.currentTime);
-      this.musicGain.gain.setTargetAtTime(this.baseDrumVolume, ctx.currentTime, 0.45);
+      this.musicGain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      this.musicGain.gain.setTargetAtTime(this.targetDrumGain, ctx.currentTime, 0.4);
     }
 
-    const scheduleAhead = 0.18;
-    const lookaheadMs = 55;
+    const scheduleAhead = 0.16;
+    const lookaheadMs = 50;
 
     this.drumTimerId = window.setInterval(() => {
       if (!this.ctx || !this.isPlayingDrums || !this.drumsEnabled) return;
       if (this.ctx.state !== 'running') return;
 
-      while (this.nextStepTime < this.ctx.currentTime + scheduleAhead) {
+      const now = this.ctx.currentTime;
+      // Guard against browser tab throttling / pause bursts that would stack dozens of hits at once
+      if (this.nextStepTime < now - 0.12) {
+        this.nextStepTime = now + 0.04;
+      }
+
+      let scheduledThisTick = 0;
+      while (this.nextStepTime < now + scheduleAhead && scheduledThisTick < 4) {
         this.scheduleNgomaStep(this.stepIndex, this.nextStepTime);
+        scheduledThisTick += 1;
 
         // Tempo adapts smoothly to gameplay mood (12 steps per bar)
         const bpm =
           this.mood === 'auction'
-            ? 106
+            ? 104
             : this.mood === 'victory'
-              ? 112
+              ? 110
               : this.mood === 'tension'
-                ? 82
-                : 90;
+                ? 80
+                : 88;
         const eighthTripletDur = 60 / bpm / 3;
         // Subtle organic micro-swing so the groove breathes like live hands
-        const swing = this.stepIndex % 3 === 1 ? 0.008 : this.stepIndex % 3 === 2 ? -0.006 : 0;
+        const swing = this.stepIndex % 3 === 1 ? 0.007 : this.stepIndex % 3 === 2 ? -0.005 : 0;
         this.nextStepTime += eighthTripletDur + swing;
         this.stepIndex = (this.stepIndex + 1) % 24; // 2-bar 12/8 phrase
       }
@@ -311,79 +367,80 @@ class SoundManager {
     if (!this.ctx || !this.musicGain) return;
     const s12 = step % 12;
     const isSecondBar = step >= 12;
-    const humanize = 0.88 + Math.random() * 0.24;
+    const humanize = 0.9 + Math.random() * 0.2;
 
     if (this.mood === 'tension') {
       // Sparse deep heartbeat ngoma pulse for debt/jail tension
-      if (s12 === 0) this.triggerNgomaBass(time, 0.72 * humanize, 72);
-      if (s12 === 5) this.triggerNgomaBass(time, 0.42 * humanize, 66);
-      if (s12 === 9 && isSecondBar) this.triggerNgomaTone(time, 0.28 * humanize, true);
-      if (s12 === 3 || s12 === 9) this.triggerHosho(time, 0.1 * humanize);
+      if (s12 === 0) this.triggerNgomaBass(time, 0.78 * humanize, 74);
+      if (s12 === 5) this.triggerNgomaBass(time, 0.48 * humanize, 68);
+      if (s12 === 9 && isSecondBar) this.triggerNgomaTone(time, 0.34 * humanize, true);
+      if (s12 === 3 || s12 === 9) this.triggerHosho(time, 0.08 * humanize);
       return;
     }
 
     if (this.mood === 'auction') {
       // Interlocking lively ngoma groove for live bidding
-      if (s12 === 0 || s12 === 6) this.triggerNgomaBass(time, 0.65 * humanize, 78);
-      if (s12 === 2 || s12 === 8) this.triggerNgomaTone(time, 0.42 * humanize, false);
-      if (s12 === 4 || s12 === 10) this.triggerNgomaTone(time, 0.36 * humanize, true);
-      if (isSecondBar && s12 === 11) this.triggerNgomaTone(time, 0.34 * humanize, false);
-      if (s12 % 3 === 0) this.triggerHosho(time, 0.22 * humanize);
-      if (s12 % 3 === 2) this.triggerHosho(time, 0.14 * humanize);
+      if (s12 === 0 || s12 === 6) this.triggerNgomaBass(time, 0.72 * humanize, 80);
+      if (s12 === 2 || s12 === 8) this.triggerNgomaTone(time, 0.48 * humanize, false);
+      if (s12 === 4 || s12 === 10) this.triggerNgomaTone(time, 0.4 * humanize, true);
+      if (isSecondBar && s12 === 11) this.triggerNgomaTone(time, 0.38 * humanize, false);
+      if (s12 % 3 === 0) this.triggerHosho(time, 0.14 * humanize);
+      if (s12 % 3 === 2) this.triggerHosho(time, 0.09 * humanize);
       return;
     }
 
     if (this.mood === 'victory') {
       // Celebratory rolling ngoma rhythm
-      if (s12 === 0 || s12 === 6) this.triggerNgomaBass(time, 0.7 * humanize, 82);
-      if (s12 === 3 || s12 === 9) this.triggerNgomaBass(time, 0.45 * humanize, 76);
+      if (s12 === 0 || s12 === 6) this.triggerNgomaBass(time, 0.76 * humanize, 84);
+      if (s12 === 3 || s12 === 9) this.triggerNgomaBass(time, 0.52 * humanize, 76);
       if (s12 === 2 || s12 === 5 || s12 === 8 || s12 === 11) {
-        this.triggerNgomaTone(time, 0.44 * humanize, s12 === 5 || s12 === 11);
+        this.triggerNgomaTone(time, 0.48 * humanize, s12 === 5 || s12 === 11);
       }
-      if (s12 % 2 === 0) this.triggerHosho(time, 0.2 * humanize);
+      if (s12 % 2 === 0) this.triggerHosho(time, 0.12 * humanize);
       return;
     }
 
-    // Default 'calm': warm, unobtrusive 12/8 Zambian ngoma & soft hosho bed
+    // Default 'calm': warm, clear 12/8 Zambian ngoma & whisper-soft hosho bed
     if (s12 === 0) {
-      this.triggerNgomaBass(time, 0.58 * humanize, 76);
+      this.triggerNgomaBass(time, 0.7 * humanize, 78);
     } else if (s12 === 6) {
-      this.triggerNgomaBass(time, 0.44 * humanize, 71);
+      this.triggerNgomaBass(time, 0.54 * humanize, 72);
     }
 
-    // Gentle open hand-drum reply on the off-beats
+    // Clear wooden open hand-drum conversation on the off-beats
     if (s12 === 3 || s12 === 10) {
-      this.triggerNgomaTone(time, 0.26 * humanize, false);
+      this.triggerNgomaTone(time, 0.38 * humanize, false);
     }
     if (isSecondBar && s12 === 8) {
-      this.triggerNgomaTone(time, 0.24 * humanize, true);
+      this.triggerNgomaTone(time, 0.32 * humanize, true);
     }
-    if (!isSecondBar && s12 === 5 && Math.random() > 0.35) {
-      this.triggerNgomaTone(time, 0.18 * humanize, false);
+    if (!isSecondBar && s12 === 5 && Math.random() > 0.32) {
+      this.triggerNgomaTone(time, 0.28 * humanize, false);
     }
 
-    // Whisper-soft hosho shaker pulse
+    // Very soft, warm dry-seed hosho pulse
     if (s12 === 0 || s12 === 6) {
-      this.triggerHosho(time, 0.14 * humanize);
+      this.triggerHosho(time, 0.1 * humanize);
     } else if (s12 === 2 || s12 === 8) {
-      this.triggerHosho(time, 0.09 * humanize);
+      this.triggerHosho(time, 0.065 * humanize);
     }
   }
 
-  /** Deep warm stretched-hide Zambian bass ngoma */
+  /** Deep warm stretched-hide Zambian bass ngoma (round fundamental + subtle hide overtone) */
   private triggerNgomaBass(time: number, velocity: number, rootHz: number): void {
     const ctx = this.ctx;
     if (!ctx || !this.musicGain) return;
 
+    // 1. Deep resonant drumhead fundamental
     const osc = ctx.createOscillator();
     const bodyGain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(rootHz * 1.75, time);
-    osc.frequency.exponentialRampToValueAtTime(rootHz, time + 0.055);
-    osc.frequency.exponentialRampToValueAtTime(rootHz * 0.86, time + 0.34);
+    osc.frequency.setValueAtTime(rootHz * 1.68, time);
+    osc.frequency.exponentialRampToValueAtTime(rootHz, time + 0.048);
+    osc.frequency.exponentialRampToValueAtTime(rootHz * 0.89, time + 0.34);
 
     bodyGain.gain.setValueAtTime(0.0001, time);
-    bodyGain.gain.linearRampToValueAtTime(velocity * 0.55, time + 0.007);
+    bodyGain.gain.linearRampToValueAtTime(velocity * 0.62, time + 0.008);
     bodyGain.gain.exponentialRampToValueAtTime(0.0008, time + 0.38);
 
     osc.connect(bodyGain);
@@ -391,70 +448,113 @@ class SoundManager {
     osc.start(time);
     osc.stop(time + 0.42);
 
-    // Warm palm skin attack
+    // 2. Organic stretched-hide membrane overtone (~1.92x, short natural decay)
+    const overtone = ctx.createOscillator();
+    const overGain = ctx.createGain();
+    overtone.type = 'sine';
+    overtone.frequency.setValueAtTime(rootHz * 2.35, time);
+    overtone.frequency.exponentialRampToValueAtTime(rootHz * 1.88, time + 0.075);
+
+    overGain.gain.setValueAtTime(0.0001, time);
+    overGain.gain.linearRampToValueAtTime(velocity * 0.14, time + 0.006);
+    overGain.gain.exponentialRampToValueAtTime(0.0006, time + 0.11);
+
+    overtone.connect(overGain);
+    overGain.connect(this.musicGain);
+    overtone.start(time);
+    overtone.stop(time + 0.13);
+
+    // 3. Soft low-passed palm thump (smooth attack ramp — zero click/screech)
     if (this.noiseBuffer) {
       const noise = ctx.createBufferSource();
       noise.buffer = this.noiseBuffer;
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 340;
+      filter.frequency.value = 240;
+      filter.Q.value = 0.6;
+
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(velocity * 0.24, time);
-      nGain.gain.exponentialRampToValueAtTime(0.0008, time + 0.032);
+      nGain.gain.setValueAtTime(0.0001, time);
+      nGain.gain.linearRampToValueAtTime(velocity * 0.14, time + 0.005);
+      nGain.gain.exponentialRampToValueAtTime(0.0006, time + 0.032);
+
       noise.connect(filter);
       filter.connect(nGain);
       nGain.connect(this.musicGain);
-      noise.start(time, Math.random() * 0.8, 0.04);
+      noise.start(time, Math.random() * 1.2, 0.045);
     }
   }
 
-  /** Mid-pitched open tone or muted hand-slap ngoma */
-  private triggerNgomaTone(time: number, velocity: number, mutedSlap: boolean): void {
+  /** Clear woody mid-pitched open tone or soft muted palm tone ngoma */
+  private triggerNgomaTone(time: number, velocity: number, mutedTone: boolean): void {
     const ctx = this.ctx;
     if (!ctx || !this.musicGain) return;
 
+    const jitter = (Math.random() - 0.5) * 6;
+    const startHz = (mutedTone ? 238 : 196) + jitter;
+    const endHz = (mutedTone ? 164 : 138) + jitter * 0.5;
+    const decay = mutedTone ? 0.11 : 0.22;
+
+    // 1. Primary warm wooden drum body (pure sine for unmistakable clarity)
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    const startHz = mutedSlap ? 265 : 195;
-    const endHz = mutedSlap ? 158 : 138;
-    const decay = mutedSlap ? 0.095 : 0.19;
-
-    osc.frequency.setValueAtTime(startHz + (Math.random() - 0.5) * 8, time);
-    osc.frequency.exponentialRampToValueAtTime(endHz, time + 0.045);
-
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = mutedSlap ? 1150 : 680;
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startHz, time);
+    osc.frequency.exponentialRampToValueAtTime(endHz, time + 0.042);
 
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(velocity * 0.36, time + 0.004);
+    gain.gain.linearRampToValueAtTime(velocity * 0.44, time + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.0008, time + decay);
 
-    osc.connect(lp);
-    lp.connect(gain);
+    osc.connect(gain);
     gain.connect(this.musicGain);
     osc.start(time);
     osc.stop(time + decay + 0.03);
 
-    if (this.noiseBuffer && mutedSlap) {
+    // 2. Warm hollow wood shell harmonic (~1.58x, low-passed, gives real acoustic drum character)
+    const shell = ctx.createOscillator();
+    const shellLp = ctx.createBiquadFilter();
+    const shellGain = ctx.createGain();
+    shell.type = 'triangle';
+    shell.frequency.setValueAtTime(startHz * 1.62, time);
+    shell.frequency.exponentialRampToValueAtTime(endHz * 1.54, time + 0.038);
+
+    shellLp.type = 'lowpass';
+    shellLp.frequency.value = mutedTone ? 720 : 540;
+    shellLp.Q.value = 0.6;
+
+    shellGain.gain.setValueAtTime(0.0001, time);
+    shellGain.gain.linearRampToValueAtTime(velocity * (mutedTone ? 0.18 : 0.13), time + 0.005);
+    shellGain.gain.exponentialRampToValueAtTime(0.0006, time + (mutedTone ? 0.055 : 0.09));
+
+    shell.connect(shellLp);
+    shellLp.connect(shellGain);
+    shellGain.connect(this.musicGain);
+    shell.start(time);
+    shell.stop(time + 0.11);
+
+    // 3. Gentle warm palm skin tap (low-passed at 480 Hz, zero screechy bandpass)
+    if (this.noiseBuffer) {
       const noise = ctx.createBufferSource();
       noise.buffer = this.noiseBuffer;
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass';
-      bp.frequency.value = 1150;
-      bp.Q.value = 1.6;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = mutedTone ? 540 : 380;
+      lp.Q.value = 0.5;
+
       const nGain = ctx.createGain();
-      nGain.gain.setValueAtTime(velocity * 0.26, time);
-      nGain.gain.exponentialRampToValueAtTime(0.0008, time + 0.025);
-      noise.connect(bp);
-      bp.connect(nGain);
+      nGain.gain.setValueAtTime(0.0001, time);
+      nGain.gain.linearRampToValueAtTime(velocity * (mutedTone ? 0.13 : 0.09), time + 0.004);
+      nGain.gain.exponentialRampToValueAtTime(0.0006, time + 0.024);
+
+      noise.connect(lp);
+      lp.connect(nGain);
       nGain.connect(this.musicGain);
-      noise.start(time, Math.random() * 0.9, 0.035);
+      noise.start(time, Math.random() * 1.2, 0.035);
     }
   }
 
-  /** Soft woven gourd shaker (hosho) */
+  /** Very soft, warm woven-gourd shaker (hosho) — smooth swell, zero hiss/screech */
   private triggerHosho(time: number, velocity: number): void {
     const ctx = this.ctx;
     if (!ctx || !this.musicGain || !this.noiseBuffer) return;
@@ -464,18 +564,18 @@ class SoundManager {
 
     const bp = ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.value = 3200 + Math.random() * 450;
-    bp.Q.value = 1.8;
+    bp.frequency.value = 1850 + Math.random() * 240;
+    bp.Q.value = 0.85;
 
     const gain = ctx.createGain();
     gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(velocity * 0.22, time + 0.018);
-    gain.gain.exponentialRampToValueAtTime(0.0006, time + 0.075);
+    gain.gain.linearRampToValueAtTime(velocity * 0.11, time + 0.022);
+    gain.gain.exponentialRampToValueAtTime(0.0005, time + 0.072);
 
     noise.connect(bp);
     bp.connect(gain);
     gain.connect(this.musicGain);
-    noise.start(time, Math.random() * 1.1, 0.09);
+    noise.start(time, Math.random() * 1.2, 0.09);
   }
 
   // =========================================================================

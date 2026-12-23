@@ -13,7 +13,11 @@ import {
   canMortgage,
   canSellHouse,
   canUnmortgage,
+  getColorGroupHouseTotal,
+  getNextBuildableSpaceInGroup,
+  getNextSellableSpaceInGroup,
   getUnmortgageCost,
+  hasFullColorSet,
 } from '../engine/gameEngine';
 import { GameState } from '../types/game';
 import { TokenPiece } from './TokenPiece';
@@ -43,6 +47,23 @@ export const DeedModal: React.FC<DeedModalProps> = ({
   const currentPlayer = state.players[state.currentPlayerIndex];
   const isOwnerTurn = owner?.id === currentPlayer.id && !currentPlayer.isBot;
   const colorMeta = space.colorGroup ? COLOR_GROUP_META[space.colorGroup] : null;
+  const ownsFullSet =
+    Boolean(isOwnerTurn && space.colorGroup && hasFullColorSet(state, currentPlayer.id, space.colorGroup));
+  const setHouseTotal = space.colorGroup ? getColorGroupHouseTotal(state, space.colorGroup) : 0;
+  const directBuildEligible = isOwnerTurn && canBuildHouse(state, currentPlayer.id, spaceId);
+  const directSellEligible = isOwnerTurn && canSellHouse(state, currentPlayer.id, spaceId);
+  const targetBuildId = directBuildEligible
+    ? spaceId
+    : ownsFullSet && space.colorGroup
+      ? getNextBuildableSpaceInGroup(state, currentPlayer.id, space.colorGroup)
+      : null;
+  const targetSellId = directSellEligible
+    ? spaceId
+    : ownsFullSet && space.colorGroup
+      ? getNextSellableSpaceInGroup(state, currentPlayer.id, space.colorGroup)
+      : null;
+  const targetBuildProp = targetBuildId !== null ? state.properties[targetBuildId] : null;
+  const targetSellProp = targetSellId !== null ? state.properties[targetSellId] : null;
 
   return (
     <div
@@ -198,26 +219,33 @@ export const DeedModal: React.FC<DeedModalProps> = ({
           {/* Owner Actions */}
           {isOwnerTurn && prop && (
             <div className="pt-2 border-t border-[#8c6b48]/25 grid grid-cols-2 gap-2">
-              {canBuildHouse(state, currentPlayer.id, spaceId) && (
+              {targetBuildId !== null && (
                 <button
-                  onClick={() => onBuildHouse(spaceId)}
+                  onClick={() => onBuildHouse(targetBuildId)}
                   className="flex items-center justify-center gap-1.5 py-2 px-2.5 bg-[#1f6e46] hover:bg-[#268253] text-[#faf4ea] font-medium rounded-lg cursor-pointer transition-colors"
                 >
-                  {prop.houses === 4 ? (
+                  {targetBuildProp?.houses === 4 ? (
                     <Building2 className="w-3.5 h-3.5" strokeWidth={1.6} />
                   ) : (
                     <Home className="w-3.5 h-3.5" strokeWidth={1.6} />
                   )}
-                  {prop.houses === 4 ? 'Build hotel' : 'Build house'}
+                  <span>
+                    {targetBuildProp?.houses === 4 ? 'Build hotel' : 'Build house'}
+                    {targetBuildId !== spaceId ? ` (${ZAMBIA_BOARD[targetBuildId].shortName})` : ''}
+                  </span>
                 </button>
               )}
-              {canSellHouse(state, currentPlayer.id, spaceId) && (
+              {setHouseTotal > 0 && targetSellId !== null && (
                 <button
-                  onClick={() => onSellHouse(spaceId)}
-                  className="py-2 px-2.5 bg-[#e6d7be] hover:bg-[#d9c5a5] text-[#2b1f16] font-medium rounded-lg border border-[#8c6b48]/40 cursor-pointer transition-colors"
+                  onClick={() => onSellHouse(targetSellId)}
+                  className="py-2 px-2.5 bg-[#942622] hover:bg-[#ab2d28] text-[#faf4ea] font-medium rounded-lg cursor-pointer transition-colors"
                 >
                   <span>
-                    Sell (<span className="font-mono-num">+{formatKwacha(Math.floor((space.houseCost ?? 0) / 2))}</span>)
+                    {targetSellProp?.houses === 5 ? 'Sell hotel' : 'Sell house'} (
+                    <span className="font-mono-num">
+                      +{formatKwacha(Math.floor((space.houseCost ?? 0) / 2))}
+                    </span>
+                    )
                   </span>
                 </button>
               )}

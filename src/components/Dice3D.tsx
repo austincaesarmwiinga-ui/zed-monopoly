@@ -1,12 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { soundManager } from '../utils/sound';
 
+export interface DiePose {
+  x: number;
+  y: number;
+  z: number; // height above tabletop in px
+  rx: number;
+  ry: number;
+  rz: number;
+}
+
 export interface DiceThrowVector {
   releaseX: number;
   releaseY: number;
   vx: number;
   vy: number;
   shakeEnergy: number;
+  initialPoses?: [DiePose, DiePose];
 }
 
 interface Dice3DProps {
@@ -44,16 +54,59 @@ const TARGET_ROTATION: Record<number, { x: number; y: number }> = {
   6: { x: 180, y: 0 },
 };
 
-interface DiePose {
-  x: number;
-  y: number;
-  z: number; // height above tabletop in px
-  rx: number;
-  ry: number;
-  rz: number;
+interface DieDomRefs {
+  wrap: HTMLDivElement | null;
+  shadow: HTMLDivElement | null;
+  lift: HTMLDivElement | null;
+  cube: HTMLDivElement | null;
 }
 
-const DieFace: React.FC<{ value: number; transform: string }> = ({ value, transform }) => {
+/**
+ * Direct-DOM GPU transform updater — zero React state updates and zero filter repaints per frame.
+ */
+function applyDiePoseToDom(
+  refs: DieDomRefs,
+  pose: DiePose,
+  popped: boolean,
+  dieIndex: 0 | 1,
+  targetValue?: number,
+): void {
+  const { wrap, shadow, lift, cube } = refs;
+  if (!wrap || !shadow || !lift || !cube) return;
+
+  const target = targetValue ? (TARGET_ROTATION[targetValue] ?? TARGET_ROTATION[1]) : null;
+  const finalX = popped ? (dieIndex === 0 ? -46 : 46) : pose.x;
+  const finalY = popped ? -8 : pose.y;
+  const finalZ = popped ? 28 : pose.z;
+  const finalScale = popped ? 1.38 : 1 + Math.min(1, finalZ / 135) * 0.25;
+  const finalRx = popped && target ? target.x : pose.rx;
+  const finalRy = popped && target ? target.y : pose.ry;
+  const finalRz = popped ? 0 : pose.rz;
+
+  const heightNorm = Math.min(1, Math.max(0, finalZ) / 135);
+  const shadowScaleX = popped ? 1.16 : 1.04 + heightNorm * 0.22;
+  const shadowScaleY = popped ? 1.02 : 0.92 + heightNorm * 0.14;
+  const shadowOpacity = popped ? 0.34 : 0.56 - heightNorm * 0.3;
+
+  const trans = popped
+    ? 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease-out'
+    : 'none';
+
+  wrap.style.transition = trans;
+  wrap.style.transform = `translate3d(calc(-50% + ${finalX.toFixed(2)}px), calc(-50% + ${finalY.toFixed(2)}px), 0)`;
+
+  shadow.style.transition = trans;
+  shadow.style.opacity = shadowOpacity.toFixed(3);
+  shadow.style.transform = `translate3d(calc(-50% + ${(4 + heightNorm * 14).toFixed(2)}px), calc(-50% + ${(popped ? 26 : 8 + heightNorm * 22).toFixed(2)}px), 0) scale(${shadowScaleX.toFixed(3)}, ${shadowScaleY.toFixed(3)})`;
+
+  lift.style.transition = trans;
+  lift.style.transform = `translate3d(0, ${(-finalZ * 0.62).toFixed(2)}px, 0) scale(${finalScale.toFixed(3)})`;
+
+  cube.style.transition = trans;
+  cube.style.transform = `rotateX(${finalRx.toFixed(2)}deg) rotateY(${finalRy.toFixed(2)}deg) rotateZ(${finalRz.toFixed(2)}deg)`;
+}
+
+const DieFace: React.FC<{ value: number; transform: string }> = React.memo(({ value, transform }) => {
   const pips = PIP_LAYOUT[value];
   const isOne = value === 1;
   return (
@@ -75,71 +128,47 @@ const DieFace: React.FC<{ value: number; transform: string }> = ({ value, transf
       ))}
     </div>
   );
-};
+});
 
-const PhysicalDieCube: React.FC<{
-  pose: DiePose;
-  popped: boolean;
-  dieIndex: 0 | 1;
-  targetValue?: number;
-}> = ({ pose, popped, dieIndex, targetValue }) => {
+const PhysicalDieCube = React.memo<{
+  refsObj: DieDomRefs;
+}>(({ refsObj }) => {
   const half = 'calc(var(--die-size) / 2)';
-  const target = targetValue ? (TARGET_ROTATION[targetValue] ?? TARGET_ROTATION[1]) : null;
-
-  // When popped after landing, lift cleanly toward camera, straighten face-on, and enlarge ~1.38x
-  const finalX = popped ? (dieIndex === 0 ? -46 : 46) : pose.x;
-  const finalY = popped ? -8 : pose.y;
-  const finalZ = popped ? 26 : pose.z;
-  const finalScale = popped ? 1.38 : 1 + Math.min(1, pose.z / 130) * 0.24;
-  const finalRx = popped && target ? target.x : pose.rx;
-  const finalRy = popped && target ? target.y : pose.ry;
-  const finalRz = popped ? 0 : pose.rz;
-
-  const heightNorm = Math.min(1, finalZ / 130);
-  const shadowScale = popped ? 1.12 : 1 - heightNorm * 0.42;
-  const shadowOpacity = popped ? 0.34 : 0.5 - heightNorm * 0.28;
-  const shadowBlur = popped ? 11 : 4 + heightNorm * 9;
-  const popTransition = popped
-    ? 'transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 260ms ease-out'
-    : 'none';
 
   return (
     <div
-      className="absolute left-1/2 top-1/2 pointer-events-none"
-      style={{
-        transform: `translate3d(calc(-50% + ${finalX.toFixed(1)}px), calc(-50% + ${finalY.toFixed(1)}px), 0)`,
-        transition: popTransition,
+      ref={(el) => {
+        refsObj.wrap = el;
       }}
+      className="absolute left-1/2 top-1/2 pointer-events-none will-change-transform"
     >
-      {/* Dynamic grounded contact shadow reacting continuously to height */}
+      {/* Pre-feathered grounded contact shadow — GPU scale/opacity only, zero blur repaints */}
       <div
-        className="absolute left-1/2 top-1/2 pointer-events-none rounded-full"
+        ref={(el) => {
+          refsObj.shadow = el;
+        }}
+        className="absolute left-1/2 top-1/2 pointer-events-none rounded-full will-change-[transform,opacity]"
         style={{
-          width: 'calc(var(--die-size) * 1.08)',
-          height: 'calc(var(--die-size) * 0.88)',
+          width: 'calc(var(--die-size) * 1.48)',
+          height: 'calc(var(--die-size) * 1.24)',
           background:
-            'radial-gradient(ellipse at center, rgba(22, 13, 7, 0.72) 0%, rgba(22, 13, 7, 0.25) 55%, rgba(22, 13, 7, 0) 78%)',
-          transform: `translate3d(calc(-50% + ${(4 + heightNorm * 14).toFixed(1)}px), calc(-50% + ${(popped ? 24 : 7 + heightNorm * 22).toFixed(1)}px), 0) scale(${shadowScale.toFixed(3)})`,
-          opacity: shadowOpacity,
-          filter: `blur(${shadowBlur.toFixed(1)}px)`,
-          transition: popTransition,
+            'radial-gradient(ellipse at center, rgba(18, 10, 5, 0.72) 0%, rgba(18, 10, 5, 0.42) 34%, rgba(18, 10, 5, 0.14) 60%, rgba(18, 10, 5, 0) 80%)',
         }}
       />
 
       {/* Lifted 3D cube */}
       <div
-        style={{
-          perspective: '900px',
-          transform: `translate3d(0, ${(-finalZ * 0.62).toFixed(1)}px, 0) scale(${finalScale.toFixed(3)})`,
-          transition: popTransition,
+        ref={(el) => {
+          refsObj.lift = el;
         }}
+        className="will-change-transform"
+        style={{ perspective: '920px' }}
       >
         <div
-          className="die3d-cube"
-          style={{
-            transform: `rotateX(${finalRx.toFixed(1)}deg) rotateY(${finalRy.toFixed(1)}deg) rotateZ(${finalRz.toFixed(1)}deg)`,
-            transition: popTransition,
+          ref={(el) => {
+            refsObj.cube = el;
           }}
+          className="die3d-cube will-change-transform"
         >
           <DieFace value={1} transform={`translateZ(${half})`} />
           <DieFace value={6} transform={`rotateY(180deg) translateZ(${half})`} />
@@ -151,11 +180,12 @@ const PhysicalDieCube: React.FC<{
       </div>
     </div>
   );
-};
+});
 
 /**
- * Interactive Grab, Shake & Flick Ready Stage directly on the center linen mat.
- * Supports both PC mouse drag/flick and mobile touch drag/flick (plus 1-tap quick throw).
+ * Silky 60fps Direct-DOM Grab, Shake & Flick Ready Stage on the center linen mat.
+ * Uses spring-damper hand tracking with zero React re-renders per frame and
+ * hands off exact 3D position/orientation/momentum seamlessly into Dice3D.
  */
 export const InteractiveDiceReady: React.FC<{
   lastDice: [number, number];
@@ -166,25 +196,134 @@ export const InteractiveDiceReady: React.FC<{
   const samplesRef = useRef<Array<{ x: number; y: number; t: number }>>([]);
   const lastRattleAtRef = useRef(0);
   const totalMoveRef = useRef(0);
+  const pointerTargetRef = useRef({ x: 0, y: 0 });
+  const smoothedSpeedRef = useRef(0);
 
   const [isGrabbing, setIsGrabbing] = useState(false);
-  const [poses, setPoses] = useState<[DiePose, DiePose]>(() => {
+
+  const die0Refs = useRef<DieDomRefs>({ wrap: null, shadow: null, lift: null, cube: null });
+  const die1Refs = useRef<DieDomRefs>({ wrap: null, shadow: null, lift: null, cube: null });
+
+  const r0Init = TARGET_ROTATION[lastDice[0]] ?? TARGET_ROTATION[1];
+  const r1Init = TARGET_ROTATION[lastDice[1]] ?? TARGET_ROTATION[5];
+
+  const livePosesRef = useRef<[DiePose, DiePose]>([
+    { x: -30, y: 2, z: 0, rx: r0Init.x - 10, ry: r0Init.y + 12, rz: -8 },
+    { x: 30, y: 6, z: 0, rx: r1Init.x + 8, ry: r1Init.y - 14, rz: 10 },
+  ]);
+  const dieVelRef = useRef<[{ vx: number; vy: number }, { vx: number; vy: number }]>([
+    { vx: 0, vy: 0 },
+    { vx: 0, vy: 0 },
+  ]);
+
+  // Keep resting faces synced when lastDice changes (while not grabbing)
+  useEffect(() => {
+    if (grabbingRef.current) return;
     const r0 = TARGET_ROTATION[lastDice[0]] ?? TARGET_ROTATION[1];
     const r1 = TARGET_ROTATION[lastDice[1]] ?? TARGET_ROTATION[5];
-    return [
-      { x: -30, y: 2, z: 0, rx: r0.x - 12, ry: r0.y + 14, rz: -9 },
-      { x: 30, y: 6, z: 0, rx: r1.x + 10, ry: r1.y - 16, rz: 11 },
+    livePosesRef.current = [
+      { x: -30, y: 2, z: 0, rx: r0.x - 10, ry: r0.y + 12, rz: -8 },
+      { x: 30, y: 6, z: 0, rx: r1.x + 8, ry: r1.y - 14, rz: 10 },
     ];
-  });
+    applyDiePoseToDom(die0Refs.current, livePosesRef.current[0], false, 0);
+    applyDiePoseToDom(die1Refs.current, livePosesRef.current[1], false, 1);
+  }, [lastDice[0], lastDice[1]]);
+
+  // Dedicated 60fps spring-follow loop (runs smoothly while grabbing, gentle idle settle otherwise)
+  useEffect(() => {
+    let rafId = 0;
+    let prevTime = performance.now();
+
+    const loop = (now: number) => {
+      const dt = Math.min(0.032, Math.max(0.004, (now - prevTime) / 1000));
+      prevTime = now;
+
+      const poses = livePosesRef.current;
+      const vels = dieVelRef.current;
+
+      if (grabbingRef.current) {
+        const tx = pointerTargetRef.current.x;
+        const ty = pointerTargetRef.current.y;
+        const spd = smoothedSpeedRef.current;
+        smoothedSpeedRef.current *= Math.pow(0.04, dt);
+
+        // Soft organic hand-orbit offset scaled smoothly by movement speed
+        const orbit = Math.min(9, spd * 0.012);
+        const targets = [
+          {
+            x: tx - 21 - Math.sin(now * 0.014) * orbit,
+            y: ty - 5 + Math.cos(now * 0.016) * orbit,
+            z: 70 + Math.min(28, spd * 0.035),
+          },
+          {
+            x: tx + 21 + Math.cos(now * 0.015) * orbit,
+            y: ty + 6 - Math.sin(now * 0.013) * orbit,
+            z: 78 + Math.min(28, spd * 0.035),
+          },
+        ];
+
+        // Critically-damped smooth spring follow (zero choppiness!)
+        const followRate = 1 - Math.exp(-24 * dt);
+        const liftRate = 1 - Math.exp(-16 * dt);
+
+        for (let i = 0; i < 2; i++) {
+          const p = poses[i];
+          const t = targets[i];
+          const prevX = p.x;
+          const prevY = p.y;
+          p.x += (t.x - p.x) * followRate;
+          p.y += (t.y - p.y) * followRate;
+          p.z += (t.z - p.z) * liftRate;
+
+          const dx = p.x - prevX;
+          const dy = p.y - prevY;
+          vels[i].vx = dx / dt;
+          vels[i].vy = dy / dt;
+
+          const stepDist = Math.hypot(dx, dy);
+          const dirSign = i === 0 ? 1 : -1;
+          // Continuous smooth tumbling in hand driven by smoothed motion + gentle idle swirl
+          p.rx += (-dy * 2.9 + stepDist * 0.85 * dirSign) + dt * 26 * dirSign;
+          p.ry += (dx * 2.9 - stepDist * 0.7 * dirSign) + dt * 22 * -dirSign;
+          p.rz += (dx - dy * dirSign) * 1.1;
+        }
+      } else {
+        // Subtle floating breathing settle on tabletop while waiting for grab
+        const breath = Math.sin(now * 0.0022) * 1.6;
+        const r0 = TARGET_ROTATION[lastDice[0]] ?? TARGET_ROTATION[1];
+        const r1 = TARGET_ROTATION[lastDice[1]] ?? TARGET_ROTATION[5];
+        const restPoses: [DiePose, DiePose] = [
+          { x: -30, y: 2, z: Math.max(0, breath), rx: r0.x - 10 + breath * 1.2, ry: r0.y + 12, rz: -8 },
+          { x: 30, y: 6, z: Math.max(0, -breath), rx: r1.x + 8, ry: r1.y - 14 + breath * 1.2, rz: 10 },
+        ];
+        const ease = 1 - Math.exp(-10 * dt);
+        for (let i = 0; i < 2; i++) {
+          poses[i].x += (restPoses[i].x - poses[i].x) * ease;
+          poses[i].y += (restPoses[i].y - poses[i].y) * ease;
+          poses[i].z += (restPoses[i].z - poses[i].z) * ease;
+          poses[i].rx += (restPoses[i].rx - poses[i].rx) * ease;
+          poses[i].ry += (restPoses[i].ry - poses[i].ry) * ease;
+          poses[i].rz += (restPoses[i].rz - poses[i].rz) * ease;
+        }
+      }
+
+      applyDiePoseToDom(die0Refs.current, poses[0], false, 0);
+      applyDiePoseToDom(die1Refs.current, poses[1], false, 1);
+
+      rafId = requestAnimationFrame(loop);
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, [lastDice[0], lastDice[1]]);
 
   const getLocalCoords = (clientX: number, clientY: number) => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
-    // Clamp cleanly inside center mat
-    const maxX = Math.max(60, rect.width * 0.36);
-    const maxY = Math.max(48, rect.height * 0.32);
+    const maxX = Math.max(66, rect.width * 0.4);
+    const maxY = Math.max(52, rect.height * 0.36);
     return {
       x: Math.max(-maxX, Math.min(maxX, clientX - cx)),
       y: Math.max(-maxY, Math.min(maxY, clientY - cy)),
@@ -198,16 +337,13 @@ export const InteractiveDiceReady: React.FC<{
     grabbingRef.current = true;
     setIsGrabbing(true);
     totalMoveRef.current = 0;
+    smoothedSpeedRef.current = 120;
 
     const pt = getLocalCoords(e.clientX, e.clientY);
+    pointerTargetRef.current = pt;
     const now = performance.now();
     samplesRef.current = [{ x: pt.x, y: pt.y, t: now }];
-    soundManager.playDiceRattle(0.45);
-
-    setPoses((prev) => [
-      { ...prev[0], x: pt.x - 20, y: pt.y - 4, z: 68 },
-      { ...prev[1], x: pt.x + 20, y: pt.y + 6, z: 76 },
-    ]);
+    soundManager.playDiceRattle(0.42);
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -215,47 +351,28 @@ export const InteractiveDiceReady: React.FC<{
     e.stopPropagation();
 
     const pt = getLocalCoords(e.clientX, e.clientY);
+    pointerTargetRef.current = pt;
     const now = performance.now();
     const samples = samplesRef.current;
     const last = samples[samples.length - 1] ?? { x: pt.x, y: pt.y, t: now };
     const dx = pt.x - last.x;
     const dy = pt.y - last.y;
     const dist = Math.hypot(dx, dy);
+    const dtSec = Math.max(0.008, (now - last.t) / 1000);
+    const instSpeed = dist / dtSec;
+    smoothedSpeedRef.current = smoothedSpeedRef.current * 0.55 + Math.min(1200, instSpeed) * 0.45;
     totalMoveRef.current += dist;
 
     samples.push({ x: pt.x, y: pt.y, t: now });
-    // Keep only recent ~110ms window for crisp flick velocity measurement
     while (samples.length > 2 && now - samples[0].t > 110) {
       samples.shift();
     }
 
-    // Play organic ivory-on-ivory rattle clicks as you swirl/shake
-    if (dist > 4 && now - lastRattleAtRef.current > 68) {
-      const intensity = Math.min(1, dist / 24);
+    if (dist > 4.5 && now - lastRattleAtRef.current > 76) {
+      const intensity = Math.min(1, dist / 26);
       soundManager.playDiceRattle(intensity);
       lastRattleAtRef.current = now;
     }
-
-    // Tumble both dice dynamically in hand with slight phase offset
-    const jitter = Math.min(14, dist * 0.45);
-    setPoses((prev) => [
-      {
-        x: pt.x - 19 - Math.sin(now * 0.03) * jitter * 0.4,
-        y: pt.y - 5 + Math.cos(now * 0.035) * jitter * 0.4,
-        z: 70 + Math.min(28, dist * 1.1),
-        rx: prev[0].rx - dy * 3.8 + dist * 1.4,
-        ry: prev[0].ry + dx * 3.8 - dist * 1.1,
-        rz: prev[0].rz + (dx - dy) * 1.6,
-      },
-      {
-        x: pt.x + 19 + Math.cos(now * 0.032) * jitter * 0.4,
-        y: pt.y + 7 - Math.sin(now * 0.028) * jitter * 0.4,
-        z: 78 + Math.min(28, dist * 1.1),
-        rx: prev[1].rx + dy * 4.1 - dist * 1.2,
-        ry: prev[1].ry - dx * 3.6 + dist * 1.5,
-        rz: prev[1].rz - (dx + dy) * 1.5,
-      },
-    ]);
   };
 
   const finishThrow = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -277,15 +394,13 @@ export const InteractiveDiceReady: React.FC<{
     let vy = first && last ? (last.y - first.y) / dtSec : 0;
     const speed = Math.hypot(vx, vy);
 
-    // If the user simply tapped or released gently, provide a lively natural tabletop toss
     if (speed < 140) {
       const angle = (Math.random() - 0.5) * 1.4;
       const dir = Math.random() > 0.5 ? 1 : -1;
-      vx = dir * Math.cos(angle) * 320;
+      vx = dir * Math.cos(angle) * 340;
       vy = Math.sin(angle) * 240;
     } else {
-      // Cap extreme flick speeds cleanly so dice stay inside the linen mat nicely
-      const maxSpeed = 1150;
+      const maxSpeed = 1180;
       if (speed > maxSpeed) {
         vx = (vx / speed) * maxSpeed;
         vy = (vy / speed) * maxSpeed;
@@ -293,12 +408,18 @@ export const InteractiveDiceReady: React.FC<{
     }
 
     const shakeEnergy = Math.min(1, totalMoveRef.current / 220);
+    const snapshotPoses: [DiePose, DiePose] = [
+      { ...livePosesRef.current[0] },
+      { ...livePosesRef.current[1] },
+    ];
+
     onThrow({
       releaseX: last?.x ?? 0,
       releaseY: last?.y ?? 0,
       vx,
       vy,
       shakeEnergy,
+      initialPoses: snapshotPoses,
     });
   };
 
@@ -309,14 +430,14 @@ export const InteractiveDiceReady: React.FC<{
       onPointerMove={handlePointerMove}
       onPointerUp={finishThrow}
       onPointerCancel={finishThrow}
-      className={`absolute inset-[14%] z-35 flex flex-col items-center justify-center touch-none select-none rounded-2xl transition-colors ${
+      className={`absolute inset-[12%] z-35 flex flex-col items-center justify-center touch-none select-none rounded-2xl transition-colors ${
         isGrabbing ? 'cursor-grabbing' : 'cursor-grab'
       }`}
       title="Drag & flick to roll dice, or tap"
     >
       <div className="relative w-52 h-32 sm:w-64 sm:h-40 pointer-events-none">
-        <PhysicalDieCube pose={poses[0]} popped={false} dieIndex={0} />
-        <PhysicalDieCube pose={poses[1]} popped={false} dieIndex={1} />
+        <PhysicalDieCube refsObj={die0Refs.current} />
+        <PhysicalDieCube refsObj={die1Refs.current} />
       </div>
 
       {!isGrabbing && (
@@ -329,9 +450,9 @@ export const InteractiveDiceReady: React.FC<{
 };
 
 /**
- * Real-time physics-driven 3D ivory dice tumbled directly on the board center.
- * Supports real flick release velocities & inner-mat wall rebounds, then lifts &
- * straightens face-on (~1.38x) so pips read unmistakably, showing "Double" only on doubles.
+ * Silky 60fps direct-DOM physics-driven 3D ivory dice tumbled directly on the board center.
+ * Seamless handoff from InteractiveDiceReady (zero snap on release), realistic bounces,
+ * wall rebounds, and clean post-roll 1.38x face-on pop.
  */
 export const Dice3D: React.FC<Dice3DProps> = ({
   values,
@@ -340,39 +461,29 @@ export const Dice3D: React.FC<Dice3DProps> = ({
   rollKey,
   throwVector,
 }) => {
-  const [poses, setPoses] = useState<[DiePose, DiePose]>(() => {
-    const r0 = TARGET_ROTATION[values[0]] ?? TARGET_ROTATION[1];
-    const r1 = TARGET_ROTATION[values[1]] ?? TARGET_ROTATION[1];
-    return [
-      { x: -36, y: 2, z: 0, rx: r0.x, ry: r0.y, rz: -6 },
-      { x: 36, y: -4, z: 0, rx: r1.x, ry: r1.y, rz: 8 },
-    ];
-  });
-
+  const die0Refs = useRef<DieDomRefs>({ wrap: null, shadow: null, lift: null, cube: null });
+  const die1Refs = useRef<DieDomRefs>({ wrap: null, shadow: null, lift: null, cube: null });
+  const finalPosesRef = useRef<[DiePose, DiePose]>([
+    { x: -36, y: 2, z: 0, rx: 0, ry: 0, rz: -6 },
+    { x: 36, y: -4, z: 0, rx: 0, ry: 0, rz: 8 },
+  ]);
   const rafRef = useRef<number | null>(null);
 
   useEffect(() => {
     const durationSec = 1.18 / speedMultiplier;
-
     const fromLeft = rollKey % 2 === 0;
     const defaultDir = fromLeft ? 1 : -1;
-
-    // If player physically flicked the dice, launch from their release point & velocity!
     const hasFlick = Boolean(throwVector);
-    const wallX = 86;
-    const wallY = 58;
+    const wallX = 90;
+    const wallY = 62;
 
     const phys = [0, 1].map((idx) => {
       const target = TARGET_ROTATION[values[idx]] ?? TARGET_ROTATION[1];
       const energyBoost = throwVector ? Math.round(throwVector.shakeEnergy * 2) : 0;
-      const spinCountX = (idx === 0 ? 2 : 3) + energyBoost;
-      const spinCountY = (idx === 0 ? 3 : 2) + energyBoost;
-      const extraSpinsX = spinCountX * 360 * (Math.random() > 0.5 ? 1 : -1);
-      const extraSpinsY = spinCountY * 360 * (Math.random() > 0.5 ? 1 : -1);
       const endRz = (Math.random() - 0.5) * 20;
 
       if (hasFlick && throwVector) {
-        // Real flick trajectory with slight organic divergence between the two dice
+        const initPose = throwVector.initialPoses?.[idx];
         const spreadAngle = idx === 0 ? -0.14 : 0.14;
         const cos = Math.cos(spreadAngle);
         const sin = Math.sin(spreadAngle);
@@ -380,19 +491,34 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         const rawVy = throwVector.vy * 0.48 * speedMultiplier;
         const vx = rawVx * cos - rawVy * sin + (idx === 0 ? -24 : 24);
         const vy = rawVx * sin + rawVy * cos + (idx === 0 ? -14 : 14);
+
+        const startRx = initPose ? initPose.rx : target.x - 720;
+        const startRy = initPose ? initPose.ry : target.y - 720;
+        const startRz = initPose ? initPose.rz : endRz + (idx === 0 ? -180 : 200);
+
+        // Pick a nearby target equivalent modulo 360 so spin travels forward naturally in flick direction!
+        const spinDirX = vy >= 0 ? -1 : 1;
+        const spinDirY = vx >= 0 ? 1 : -1;
+        const spinsX = (2 + energyBoost) * 360 * spinDirX;
+        const spinsY = (2 + energyBoost) * 360 * spinDirY;
+        const targetRx =
+          target.x + Math.round((startRx + spinsX - target.x) / 360) * 360;
+        const targetRy =
+          target.y + Math.round((startRy + spinsY - target.y) / 360) * 360;
+
         return {
-          x: throwVector.releaseX + (idx === 0 ? -20 : 20),
-          y: throwVector.releaseY + (idx === 0 ? -5 : 6),
+          x: initPose ? initPose.x : throwVector.releaseX + (idx === 0 ? -20 : 20),
+          y: initPose ? initPose.y : throwVector.releaseY + (idx === 0 ? -5 : 6),
           vx,
           vy,
-          z: 82 + idx * 14 + throwVector.shakeEnergy * 28,
-          vz: 120 + throwVector.shakeEnergy * 110 + Math.random() * 40,
+          z: initPose ? Math.max(48, initPose.z) : 82 + idx * 14 + throwVector.shakeEnergy * 28,
+          vz: 115 + throwVector.shakeEnergy * 110 + Math.random() * 40,
           lastImpactAt: -1,
-          startRx: target.x - extraSpinsX,
-          startRy: target.y - extraSpinsY,
-          startRz: endRz + (idx === 0 ? -180 : 200),
-          targetRx: target.x,
-          targetRy: target.y,
+          startRx,
+          startRy,
+          startRz,
+          targetRx,
+          targetRy,
           targetRz: endRz,
           endX: 0,
           endY: 0,
@@ -401,19 +527,23 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         };
       }
 
-      // Button-roll natural tabletop throw
+      // Button-roll or bot natural tabletop throw
+      const spinCountX = idx === 0 ? 2 : 3;
+      const spinCountY = idx === 0 ? 3 : 2;
+      const extraSpinsX = spinCountX * 360 * (Math.random() > 0.5 ? 1 : -1);
+      const extraSpinsY = spinCountY * 360 * (Math.random() > 0.5 ? 1 : -1);
       const endX = (idx === 0 ? -36 : 36) + (Math.random() - 0.5) * 10;
       const endY = (idx === 0 ? -3 : 5) + (Math.random() - 0.5) * 16;
-      const startX = endX - defaultDir * (68 + idx * 12 + Math.random() * 22);
-      const startY = endY - (44 - idx * 10 + Math.random() * 18);
+      const startX = endX - defaultDir * (74 + idx * 12 + Math.random() * 22);
+      const startY = endY - (48 - idx * 10 + Math.random() * 18);
 
       return {
         x: startX,
         y: startY,
         vx: 0,
         vy: 0,
-        z: 112 + idx * 18 + Math.random() * 14,
-        vz: 110 + Math.random() * 50,
+        z: 118 + idx * 18 + Math.random() * 14,
+        vz: 115 + Math.random() * 50,
         lastImpactAt: -1,
         startRx: target.x - extraSpinsX + (Math.random() - 0.5) * 70,
         startRy: target.y - extraSpinsY + (Math.random() - 0.5) * 70,
@@ -429,7 +559,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
     });
 
     const gravity = -1950 * speedMultiplier * speedMultiplier;
-    const restitution = 0.5;
+    const restitution = 0.52;
     let startTime: number | null = null;
     let prevTime: number | null = null;
 
@@ -439,17 +569,16 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         prevTime = nowMs;
       }
       const elapsedSec = (nowMs - startTime) / 1000;
-      const dt = Math.min(0.032, (nowMs - (prevTime ?? nowMs)) / 1000);
+      const dt = Math.min(0.032, Math.max(0.001, (nowMs - (prevTime ?? nowMs)) / 1000));
       prevTime = nowMs;
 
       const u = Math.min(1, elapsedSec / durationSec);
       const easeOut = 1 - Math.pow(1 - u, 3);
-      const spinEase = 1 - Math.pow(1 - u, 2.8);
+      const spinEase = 1 - Math.pow(1 - u, 2.75);
 
       const nextPoses: [DiePose, DiePose] = [0, 1].map((idx) => {
         const p = phys[idx];
 
-        // Vertical gravity & bounce impact audio
         if (u < 0.95) {
           p.vz += gravity * dt;
           p.z += p.vz * dt;
@@ -463,7 +592,6 @@ export const Dice3D: React.FC<Dice3DProps> = ({
               p.lastImpactAt = elapsedSec;
             }
             p.vz = Math.abs(p.vz) * restitution;
-            // Tabletop friction slows horizontal velocity on bounce
             p.vx *= 0.72;
             p.vy *= 0.72;
             if (p.vz < 70) {
@@ -475,7 +603,6 @@ export const Dice3D: React.FC<Dice3DProps> = ({
           p.vz = 0;
         }
 
-        // Horizontal integration (real flick with wall rebounds vs smooth arc)
         let x: number;
         let y: number;
         if (hasFlick) {
@@ -519,7 +646,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         return { x, y, z: p.z, rx, ry, rz };
       }) as [DiePose, DiePose];
 
-      // Gentle die-to-die elastic separation so flicked dice never rest stacked on top of each other
+      // Gentle die-to-die elastic separation
       if (hasFlick) {
         const dx = nextPoses[1].x - nextPoses[0].x;
         const dy = nextPoses[1].y - nextPoses[0].y;
@@ -540,7 +667,9 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         }
       }
 
-      setPoses(nextPoses);
+      finalPosesRef.current = nextPoses;
+      applyDiePoseToDom(die0Refs.current, nextPoses[0], false, 0, values[0]);
+      applyDiePoseToDom(die1Refs.current, nextPoses[1], false, 1, values[1]);
 
       if (u < 1) {
         rafRef.current = requestAnimationFrame(tick);
@@ -553,28 +682,24 @@ export const Dice3D: React.FC<Dice3DProps> = ({
     };
   }, [rollKey, values[0], values[1], speedMultiplier, throwVector]);
 
+  // Apply crisp post-roll face-on lift when settled
+  useEffect(() => {
+    if (phase === 'settled') {
+      applyDiePoseToDom(die0Refs.current, finalPosesRef.current[0], true, 0, values[0]);
+      applyDiePoseToDom(die1Refs.current, finalPosesRef.current[1], true, 1, values[1]);
+    }
+  }, [phase, values[0], values[1]]);
+
   const isDoubles = values[0] === values[1];
   const isPopped = phase === 'settled';
 
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center z-40 pointer-events-none">
-      {/* Open tabletop throw area — dice lift & straighten face-on after landing */}
       <div className="relative w-52 h-32 sm:w-64 sm:h-40">
-        <PhysicalDieCube
-          pose={poses[0]}
-          popped={isPopped}
-          dieIndex={0}
-          targetValue={values[0]}
-        />
-        <PhysicalDieCube
-          pose={poses[1]}
-          popped={isPopped}
-          dieIndex={1}
-          targetValue={values[1]}
-        />
+        <PhysicalDieCube refsObj={die0Refs.current} />
+        <PhysicalDieCube refsObj={die1Refs.current} />
       </div>
 
-      {/* Show "Double" label ONLY when doubles are rolled — zero math */}
       {isPopped && isDoubles && (
         <div className="mt-1 px-4 py-1 rounded-md bg-[#241912]/95 text-[#f4c686] border border-[#c87d44] font-display text-sm sm:text-base font-semibold tracking-wide shadow-[0_8px_20px_rgba(0,0,0,0.55)] animate-roll-badge">
           Double
