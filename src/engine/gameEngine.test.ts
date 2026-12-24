@@ -539,4 +539,36 @@ describe('Zambia Monopoly Engine', () => {
     expect(completed.lastNotice?.tradeDetails?.fromSummary).toBe('Chinsali + K500');
     expect(completed.lastNotice?.tradeDetails?.toSummary).toBe('Nakonde');
   });
+
+  it('prevents Hard bot from looping mortgage and unmortgage on the same property during END_TURN', () => {
+    let state = createInitialGameState(
+      [
+        { name: 'Chanda', isBot: false, tokenId: 'eagle' },
+        { name: 'HardBot', isBot: true, botDifficulty: 'hard', botPersonality: 'accountant', tokenId: 'copper' },
+      ],
+      DEFAULT_RULES,
+    );
+
+    // Put HardBot in END_TURN with a Green monopoly (31, 32, 34; houseCost K2,000) and a dead singleton (6; mortgage K500)
+    state.currentPlayerIndex = 1;
+    state.phase = 'END_TURN';
+    state.players[1].cash = 2500;
+    state.properties[31] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[32] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[34] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[6] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+
+    let steps = 0;
+    while (state.currentPlayerIndex === 1 && steps < 10) {
+      const next = runBotStep(state);
+      if (!next) break;
+      state = next;
+      steps += 1;
+    }
+
+    // Turn must finish promptly without burning cash in a mortgage/unmortgage loop
+    expect(state.currentPlayerIndex).toBe(0);
+    expect(steps).toBeLessThanOrEqual(3);
+    expect(state.players[1].cash).toBe(2500);
+  });
 });

@@ -18,6 +18,7 @@ import {
   executeTrade,
   getCurrentPlayer,
   getPlayerById,
+  getUnmortgageCost,
   hasFullColorSet,
   logTradeProposal,
   mortgageProperty,
@@ -1048,24 +1049,12 @@ export function runBotStep(state: GameState): GameState | null {
     return startAuction(state);
   }
 
-  // 6. END_TURN phase: Unmortgage, Build, Proactive Trade, or End Turn
+  // 6. END_TURN phase: Build, Strategic Rush Mortgage, Unmortgage, Proactive Trade, or End Turn
   if (state.phase === 'END_TURN') {
-    // 6a. Unmortgage high-priority properties when cash is healthy
-    const unmortgageFloor = diff === 'hard' ? 2800 : diff === 'medium' ? 3600 : 5000;
-    if (player.cash >= unmortgageFloor) {
-      const toUnmortgage = ZAMBIA_BOARD.filter((s) => canUnmortgage(state, player.id, s.id)).sort(
-        (a, b) =>
-          evaluatePropertyValue(state, player.id, b.id, 'acquire') -
-          evaluatePropertyValue(state, player.id, a.id, 'acquire'),
-      );
-      if (toUnmortgage.length > 0) {
-        return unmortgageProperty(state, player.id, toUnmortgage[0].id);
-      }
-    }
-
-    // 6b. Build houses evenly, prioritizing highest-ROI monopolies (Orange/Red/Yellow first!)
     const baseBuildBuffer = diff === 'hard' ? 1200 : diff === 'medium' ? 2200 : 3800;
     const buildBuffer = Math.max(800, baseBuildBuffer + traits.buildBufferDelta);
+
+    // 6a. Build houses evenly first, prioritizing highest-ROI monopolies (Orange/Red/Yellow first!)
     const buildable = ZAMBIA_BOARD.filter(
       (s) =>
         canBuildHouse(state, player.id, s.id) &&
@@ -1080,7 +1069,9 @@ export function runBotStep(state: GameState): GameState | null {
       return buildHouse(state, player.id, buildable[0].id);
     }
 
-    // 6c. Hard bots strategically mortgage "dead" singletons to rush 3 houses on a monopoly!
+    // 6b. Hard bots strategically mortgage "dead" singletons to rush 3 houses on a monopoly!
+    // Only mortgage if dead singletons can actually raise enough cash to build a house now.
+    let hasHardRushMonopoly = false;
     if (diff === 'hard') {
       const rushTarget = ZAMBIA_BOARD.find((s) => {
         const prop = state.properties[s.id];
@@ -1090,21 +1081,50 @@ export function runBotStep(state: GameState): GameState | null {
         const gIds = getGroupSpaceIds(s.colorGroup);
         if (gIds.some((id) => state.properties[id]?.mortgaged)) return false;
         const minH = Math.min(...gIds.map((id) => state.properties[id].houses));
-        return prop.houses === minH && player.cash < s.houseCost + 1200;
+        return prop.houses === minH && player.cash < s.houseCost + buildBuffer;
       });
 
-      if (rushTarget) {
-        const deadSingleton = ZAMBIA_BOARD.find((s) => {
+      if (rushTarget && rushTarget.houseCost) {
+        hasHardRushMonopoly = true;
+        const deadSingletons = ZAMBIA_BOARD.filter((s) => {
           if (!canMortgage(state, player.id, s.id)) return false;
           if (!s.colorGroup) return s.type === 'utility';
           const gIds = getGroupSpaceIds(s.colorGroup);
           const botCount = gIds.filter((id) => state.properties[id]?.ownerId === player.id).length;
           return botCount === 1;
         });
-        if (deadSingleton) {
-          return mortgageProperty(state, player.id, deadSingleton.id);
+        const totalMortgageable = deadSingletons.reduce(
+          (sum, s) => sum + (s.mortgageValue ?? 0),
+          0,
+        );
+        if (
+          deadSingletons.length > 0 &&
+          player.cash + totalMortgageable >= rushTarget.houseCost + buildBuffer
+        ) {
+          return mortgageProperty(state, player.id, deadSingletons[0].id);
         }
       }
+    }
+
+    // 6c. Unmortgage high-priority properties only when cash stays above floor AFTER redeeming.
+    // On Hard, never unmortgage dead singletons while rushing houses on an unfinished monopoly
+    // (prevents mortgage -> unmortgage oscillation loops).
+    const unmortgageFloor = diff === 'hard' ? 2800 : diff === 'medium' ? 3600 : 5000;
+    const toUnmortgage = ZAMBIA_BOARD.filter((s) => {
+      if (!canUnmortgage(state, player.id, s.id)) return false;
+      if (player.cash - getUnmortgageCost(s) < unmortgageFloor) return false;
+      if (hasHardRushMonopoly) {
+        // Only redeem properties that unlock a completed color set while rushing houses
+        if (!s.colorGroup || !hasFullColorSet(state, player.id, s.colorGroup)) return false;
+      }
+      return true;
+    }).sort(
+      (a, b) =>
+        evaluatePropertyValue(state, player.id, b.id, 'acquire') -
+        evaluatePropertyValue(state, player.id, a.id, 'acquire'),
+    );
+    if (toUnmortgage.length > 0) {
+      return unmortgageProperty(state, player.id, toUnmortgage[0].id);
     }
 
     // 6d. Proactive monopoly-hunting trades (Medium & Hard bots)
