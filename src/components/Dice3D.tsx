@@ -27,6 +27,8 @@ interface Dice3DProps {
   throwVector?: DiceThrowVector | null;
   /** 1 = Double, 2 = Second Double!, 3 = Third Double · Jail! */
   doublesStreak?: number;
+  /** Optional roller name shown under the popped dice (great for opponents & bots) */
+  rollerName?: string;
 }
 
 const PIP_LAYOUT: Record<number, number[]> = {
@@ -463,6 +465,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
   rollKey,
   throwVector,
   doublesStreak,
+  rollerName,
 }) => {
   const die0Refs = useRef<DieDomRefs>({ wrap: null, shadow: null, lift: null, cube: null });
   const die1Refs = useRef<DieDomRefs>({ wrap: null, shadow: null, lift: null, cube: null });
@@ -712,6 +715,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
   }, [phase, values[0], values[1]]);
 
   const isDoubles = values[0] === values[1];
+  const total = values[0] + values[1];
   const isPopped = phase === 'settled';
   const streak = doublesStreak ?? (isDoubles ? 1 : 0);
   const doublesLabel =
@@ -730,11 +734,17 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         <PhysicalDieCube refsObj={die1Refs.current} />
       </div>
 
-      {isPopped && isDoubles && (
+      {isPopped && (isDoubles || rollerName) && (
         <div
-          className={`mt-1 px-4 py-1 rounded-md border font-display text-sm sm:text-base font-semibold tracking-wide shadow-[0_8px_20px_rgba(0,0,0,0.55)] animate-roll-badge ${doublesBadgeClass}`}
+          className={`mt-1 px-4 py-1 rounded-md border font-display text-sm sm:text-base font-semibold tracking-wide shadow-[0_8px_20px_rgba(0,0,0,0.55)] animate-roll-badge ${
+            isDoubles ? doublesBadgeClass : 'bg-[#241912]/95 text-[#f5efe6] border-[#c87d44]/65'
+          }`}
         >
-          {doublesLabel}
+          {isDoubles
+            ? rollerName
+              ? `${rollerName} · ${doublesLabel}`
+              : doublesLabel
+            : `${rollerName} rolled ${total}`}
         </div>
       )}
     </div>

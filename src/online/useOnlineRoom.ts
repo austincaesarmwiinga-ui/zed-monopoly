@@ -95,6 +95,7 @@ export function useOnlineRoom() {
   }, [nickname]);
 
   const setNickname = useCallback((next: string) => {
+    nicknameRef.current = next;
     setNicknameState(next);
     saveNickname(next);
   }, []);

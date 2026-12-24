@@ -167,7 +167,11 @@ export function App() {
   const prevCashRef = useRef<Record<string, number>>({});
   const lastNoticeSeqRef = useRef<number>(0);
   const lastOnlineActionSeqRef = useRef<number>(0);
+  const lastOnlineRollSeqRef = useRef<number>(0);
+  const lastProcessedOnlineGsRef = useRef<GameState | null>(null);
   const pendingOnlineStateRef = useRef<GameState | null>(null);
+  const onlineAnimQueueRef = useRef<Array<{ action: OnlineActionBroadcast; targetState: GameState }>>([]);
+  const pendingOnlineThrowRef = useRef<DiceThrowVector | null>(null);
   const isOnlineAnimatingRef = useRef<boolean>(false);
   const animSessionRef = useRef(0);
   const speedRef = useRef<1 | 2>(1);
@@ -331,16 +335,27 @@ export function App() {
     [],
   );
 
-  // Synchronized full tabletop animation queue for online play (dice -> hops/glides -> police escort -> card dismiss)
-  const playOnlineAction = useCallback(
-    async (action: OnlineActionBroadcast) => {
-      const sessionId = ++animSessionRef.current;
+  // FIFO synchronized tabletop animation player for online play:
+  // Plays every roll (3D dice tumble + pop + camera-following hops + police escort) and card move in order!
+  const drainOnlineAnimQueue = useCallback(async () => {
+    if (isOnlineAnimatingRef.current) return;
+    isOnlineAnimatingRef.current = true;
+    const sessionId = ++animSessionRef.current;
+
+    while (onlineAnimQueueRef.current.length > 0) {
+      if (animSessionRef.current !== sessionId) return;
+      const item = onlineAnimQueueRef.current.shift()!;
+      const { action, targetState } = item;
       const spd = speedRef.current;
-      isOnlineAnimatingRef.current = true;
+      const actor = targetState.players.find((p) => p.id === action.playerId);
+      const actorName = actor?.name;
 
       if (action.kind === 'roll') {
         const rollKey = Date.now();
         const isThirdDouble = (action.doublesStreak ?? 0) >= 3;
+        const throwVec = pendingOnlineThrowRef.current;
+        pendingOnlineThrowRef.current = null;
+
         setIsAnimatingRoll(true);
         setActiveNotice(null);
 
@@ -348,8 +363,9 @@ export function App() {
           values: action.dice,
           phase: 'rolling',
           rollKey,
-          throwVector: null,
+          throwVector: throwVec,
           doublesStreak: action.doublesStreak,
+          rollerName: actorName,
         });
         soundManager.playDiceRoll(spd);
         await wait(Math.round(1150 / spd));
@@ -359,10 +375,11 @@ export function App() {
           values: action.dice,
           phase: 'settled',
           rollKey,
-          throwVector: null,
+          throwVector: throwVec,
           doublesStreak: action.doublesStreak,
+          rollerName: actorName,
         });
-        await wait(Math.round((isThirdDouble ? 1450 : 1000) / spd));
+        await wait(Math.round((isThirdDouble ? 1450 : 1100) / spd));
         if (animSessionRef.current !== sessionId) return;
 
         setDiceOverlay(null);
@@ -378,7 +395,7 @@ export function App() {
           );
           if (!ok) return;
 
-          await wait(Math.round(420 / spd));
+          await wait(Math.round(450 / spd));
           if (animSessionRef.current !== sessionId) return;
 
           if (action.landedOnDeck) {
@@ -433,45 +450,152 @@ export function App() {
       setCameraEffect('none');
       setMovingToken(null);
       setIsDismissingCard(false);
-      setIsAnimatingRoll(false);
-      isOnlineAnimatingRef.current = false;
-      if (pendingOnlineStateRef.current) {
-        setDisplayedOnlineState(pendingOnlineStateRef.current);
-      }
-    },
-    [animateTokenPath, animatePoliceEscort],
-  );
+      // Commit this step's target state before starting any next queued action
+      setDisplayedOnlineState(
+        onlineAnimQueueRef.current.length === 0 && pendingOnlineStateRef.current
+          ? pendingOnlineStateRef.current
+          : targetState,
+      );
+    }
 
-  // Buffer incoming online GameState snapshots so dice & token choreography always play cleanly
+    setIsAnimatingRoll(false);
+    isOnlineAnimatingRef.current = false;
+    if (pendingOnlineStateRef.current) {
+      setDisplayedOnlineState(pendingOnlineStateRef.current);
+    }
+  }, [animateTokenPath, animatePoliceEscort]);
+
+  // Buffer incoming online GameState snapshots & synthesize fallback actions if talking to an older Worker
   useEffect(() => {
     if (!isOnlinePlaying || !online.room?.gameState) {
       setDisplayedOnlineState(null);
+      lastProcessedOnlineGsRef.current = null;
       pendingOnlineStateRef.current = null;
+      onlineAnimQueueRef.current = [];
       lastOnlineActionSeqRef.current = 0;
+      lastOnlineRollSeqRef.current = 0;
       isOnlineAnimatingRef.current = false;
       return;
     }
 
     const incomingGs = online.room.gameState;
-    const action = online.room.lastActionBroadcast ?? null;
+    const prevGs = lastProcessedOnlineGsRef.current;
     pendingOnlineStateRef.current = incomingGs;
 
-    if (!displayedOnlineState) {
-      lastOnlineActionSeqRef.current = action?.seq ?? 0;
+    if (!prevGs) {
+      lastProcessedOnlineGsRef.current = incomingGs;
+      lastOnlineActionSeqRef.current = online.room.lastActionBroadcast?.seq ?? 0;
+      lastOnlineRollSeqRef.current = online.room.lastRollBroadcast?.seq ?? 0;
       setDisplayedOnlineState(incomingGs);
       return;
     }
 
-    if (action && action.seq > lastOnlineActionSeqRef.current) {
-      lastOnlineActionSeqRef.current = action.seq;
-      void playOnlineAction(action);
+    if (prevGs === incomingGs) return;
+    lastProcessedOnlineGsRef.current = incomingGs;
+
+    let actionToPlay: OnlineActionBroadcast | null = null;
+    const serverAction = online.room.lastActionBroadcast ?? null;
+    const legacyRoll = online.room.lastRollBroadcast ?? null;
+
+    if (serverAction && serverAction.seq > lastOnlineActionSeqRef.current) {
+      lastOnlineActionSeqRef.current = serverAction.seq;
+      if (legacyRoll) lastOnlineRollSeqRef.current = Math.max(lastOnlineRollSeqRef.current, legacyRoll.seq);
+      actionToPlay = serverAction;
+    } else if (legacyRoll && legacyRoll.seq > lastOnlineRollSeqRef.current) {
+      // Fallback for older Worker instances that only emit lastRollBroadcast
+      lastOnlineRollSeqRef.current = legacyRoll.seq;
+      const prevPlayer = prevGs.players.find((p) => p.id === legacyRoll.playerId);
+      const nextPlayer = incomingGs.players.find((p) => p.id === legacyRoll.playerId);
+      const fromPos = prevPlayer?.position ?? 0;
+      const isDoubles = legacyRoll.dice[0] === legacyRoll.dice[1];
+      const doublesStreak = !prevPlayer?.inJail && isDoubles ? (prevPlayer?.doublesCount ?? 0) + 1 : 0;
+      const tripleDoublesJail = doublesStreak >= 3;
+      const stayedInJail = Boolean(prevPlayer?.inJail && nextPlayer?.inJail);
+      const sentToJail = Boolean(!prevPlayer?.inJail && nextPlayer?.inJail);
+      const landedOnGoToJail = sentToJail && !tripleDoublesJail;
+      const moved = !stayedInJail && !tripleDoublesJail && incomingGs.phase !== 'DEBT';
+      const steps = moved ? legacyRoll.dice[0] + legacyRoll.dice[1] : 0;
+      const toPos = landedOnGoToJail ? 30 : (nextPlayer?.position ?? fromPos);
+      const landedSpace = ZAMBIA_BOARD[toPos];
+      actionToPlay = {
+        seq: legacyRoll.seq,
+        kind: 'roll',
+        playerId: legacyRoll.playerId,
+        dice: legacyRoll.dice,
+        fromPos,
+        toPos,
+        steps,
+        passedGo: moved && fromPos + steps >= 40,
+        stayedInJail,
+        sentToJail,
+        doublesStreak,
+        jailFromPos: tripleDoublesJail ? fromPos : landedOnGoToJail ? 30 : null,
+        landedOnDeck:
+          moved && (landedSpace?.type === 'chance' || landedSpace?.type === 'chest')
+            ? landedSpace.type
+            : null,
+      };
+    } else if (prevGs.phase === 'ROLL' && incomingGs.hasRolledThisTurn && incomingGs.phase !== 'ROLL') {
+      // Pure state-diff fallback if a roll happened without broadcast metadata
+      const prevPlayer = prevGs.players[prevGs.currentPlayerIndex];
+      const nextPlayer = incomingGs.players.find((p) => p.id === prevPlayer.id);
+      const dice = incomingGs.lastDice;
+      const fromPos = prevPlayer.position;
+      const isDoubles = dice[0] === dice[1];
+      const doublesStreak = !prevPlayer.inJail && isDoubles ? prevPlayer.doublesCount + 1 : 0;
+      const tripleDoublesJail = doublesStreak >= 3;
+      const stayedInJail = Boolean(prevPlayer.inJail && nextPlayer?.inJail);
+      const sentToJail = Boolean(!prevPlayer.inJail && nextPlayer?.inJail);
+      const landedOnGoToJail = sentToJail && !tripleDoublesJail;
+      const moved = !stayedInJail && !tripleDoublesJail && incomingGs.phase !== 'DEBT';
+      const steps = moved ? dice[0] + dice[1] : 0;
+      const toPos = landedOnGoToJail ? 30 : (nextPlayer?.position ?? fromPos);
+      const landedSpace = ZAMBIA_BOARD[toPos];
+      actionToPlay = {
+        seq: ++lastOnlineActionSeqRef.current,
+        kind: 'roll',
+        playerId: prevPlayer.id,
+        dice,
+        fromPos,
+        toPos,
+        steps,
+        passedGo: moved && fromPos + steps >= 40,
+        stayedInJail,
+        sentToJail,
+        doublesStreak,
+        jailFromPos: tripleDoublesJail ? fromPos : landedOnGoToJail ? 30 : null,
+        landedOnDeck:
+          moved && (landedSpace?.type === 'chance' || landedSpace?.type === 'chest')
+            ? landedSpace.type
+            : null,
+      };
+    } else if (prevGs.phase === 'ACTION_CARD' && prevGs.activeCard && incomingGs.phase !== 'ACTION_CARD') {
+      // Pure state-diff fallback for card resolutions
+      const prevPlayer = prevGs.players[prevGs.currentPlayerIndex];
+      const plan = getCardMovePlan(prevPlayer.position, prevGs.activeCard);
+      actionToPlay = {
+        seq: ++lastOnlineActionSeqRef.current,
+        kind: 'card',
+        playerId: prevPlayer.id,
+        cardId: prevGs.activeCard.id,
+        fromPos: prevPlayer.position,
+        toPos: plan?.toPos ?? prevPlayer.position,
+        direction: plan?.direction ?? 'none',
+        steps: plan?.steps ?? 0,
+        passedGo: plan?.passesGo ?? false,
+      };
+    }
+
+    if (actionToPlay) {
+      onlineAnimQueueRef.current.push({ action: actionToPlay, targetState: incomingGs });
+      void drainOnlineAnimQueue();
       return;
     }
 
     if (!isOnlineAnimatingRef.current) {
       setDisplayedOnlineState(incomingGs);
     }
-  }, [isOnlinePlaying, online.room, displayedOnlineState, playOnlineAction]);
+  }, [isOnlinePlaying, online.room, drainOnlineAnimQueue]);
 
   // Track unread chat messages when drawer is closed
   const onlineChatCount = online.room?.chat.length ?? 0;
@@ -650,6 +774,7 @@ export function App() {
         rollKey,
         throwVector: throwVector ?? null,
         doublesStreak,
+        rollerName: player.isBot ? player.name : undefined,
       });
       soundManager.playDiceRoll(spd);
       await wait(Math.round(1200 / spd));
@@ -662,6 +787,7 @@ export function App() {
         rollKey,
         throwVector: throwVector ?? null,
         doublesStreak,
+        rollerName: player.isBot ? player.name : undefined,
       });
       await wait(Math.round((tripleDoublesJail ? 1450 : 1100) / spd));
       if (animSessionRef.current !== sessionId) return;
@@ -862,6 +988,8 @@ export function App() {
   const cancelAnimations = () => {
     animSessionRef.current += 1;
     isOnlineAnimatingRef.current = false;
+    onlineAnimQueueRef.current = [];
+    pendingOnlineThrowRef.current = null;
     setIsAnimatingRoll(false);
     setIsDismissingCard(false);
     setDiceOverlay(null);
@@ -1093,6 +1221,7 @@ export function App() {
     setBoardBuildMode('none');
     if (!gameState || gameState.phase !== 'ROLL' || isAnimatingRoll) return;
     if (isOnlinePlaying) {
+      pendingOnlineThrowRef.current = throwVector ?? null;
       online.send({ type: 'ROLL' });
       return;
     }

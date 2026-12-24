@@ -41,17 +41,17 @@ export const OnlineLobby: React.FC<OnlineLobbyProps> = ({
   const [botDiffToAdd, setBotDiffToAdd] = useState<BotDifficulty>('medium');
   const mySeat = room.seats.find((s) => s.seatId === room.yourSeatId);
   const [nameDraft, setNameDraft] = useState<string>(() => mySeat?.name ?? '');
-  const [editingName, setEditingName] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
 
   useEffect(() => {
-    if (!editingName && mySeat?.name) {
+    if (mySeat?.name) {
       setNameDraft(mySeat.name);
     }
-  }, [mySeat?.name, editingName]);
+  }, [mySeat?.name]);
 
-  const commitName = () => {
+  const commitName = (e?: React.FormEvent) => {
+    e?.preventDefault();
     const clean = nameDraft.trim().slice(0, 18);
-    setEditingName(false);
     if (!clean) {
       setNameDraft(mySeat?.name ?? '');
       return;
@@ -60,6 +60,8 @@ export const OnlineLobby: React.FC<OnlineLobbyProps> = ({
       soundManager.playUiTick();
       onChangeNickname(clean);
       onSend({ type: 'UPDATE_SEAT', name: clean });
+      setSavedNotice(true);
+      window.setTimeout(() => setSavedNotice(false), 1600);
     }
   };
 
@@ -145,6 +147,41 @@ export const OnlineLobby: React.FC<OnlineLobbyProps> = ({
         </div>
 
         <div className="p-5 space-y-5">
+          {/* Always-visible Your Display Name Bar (especially helpful when joining via invite link) */}
+          {mySeat && (
+            <form
+              onSubmit={commitName}
+              className="rounded-xl bg-[#140e0a] border border-[#d98a4e]/45 p-3 flex flex-col sm:flex-row sm:items-center gap-2.5"
+            >
+              <label
+                htmlFor="lobby-nickname-input"
+                className="text-xs font-medium text-[#e6be8a] shrink-0 flex items-center gap-1.5"
+              >
+                <Pencil className="w-3.5 h-3.5 text-[#d98a4e]" strokeWidth={1.7} />
+                Your name
+              </label>
+              <div className="flex items-center gap-2 flex-1 min-w-0">
+                <input
+                  id="lobby-nickname-input"
+                  type="text"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onBlur={() => commitName()}
+                  maxLength={18}
+                  placeholder="Enter your name"
+                  className="flex-1 min-w-0 px-3 py-1.5 text-sm font-medium bg-[#1f1610] text-[#faf4ea] placeholder-[#7c6d5f] border border-[#f5efe6]/15 rounded-lg focus:outline-none focus:border-[#d98a4e]"
+                />
+                <button
+                  type="submit"
+                  disabled={!nameDraft.trim() || nameDraft.trim() === mySeat.name}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#c47438] hover:bg-[#d48244] disabled:bg-[#2a1f18] disabled:text-[#7c6d5f] text-[#170f0a] font-semibold text-xs cursor-pointer disabled:cursor-not-allowed transition-colors shrink-0"
+                >
+                  {savedNotice ? 'Saved' : 'Save'}
+                </button>
+              </div>
+            </form>
+          )}
+
           {/* Seated Players */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -217,61 +254,15 @@ export const OnlineLobby: React.FC<OnlineLobbyProps> = ({
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            {isMe && editingName ? (
-                              <form
-                                onSubmit={(e) => {
-                                  e.preventDefault();
-                                  commitName();
-                                }}
-                                className="flex items-center gap-1.5 min-w-0"
-                              >
-                                <input
-                                  type="text"
-                                  value={nameDraft}
-                                  onChange={(e) => setNameDraft(e.target.value)}
-                                  onBlur={commitName}
-                                  maxLength={18}
-                                  autoFocus
-                                  placeholder="Your nickname"
-                                  className="w-36 sm:w-44 px-2 py-0.5 text-sm font-medium bg-[#1f1610] text-[#faf4ea] border border-[#d98a4e] rounded-md focus:outline-none"
-                                />
-                                <button
-                                  type="submit"
-                                  onMouseDown={(e) => e.preventDefault()}
-                                  className="p-1 rounded bg-[#c47438] text-[#170f0a] cursor-pointer"
-                                  aria-label="Save nickname"
-                                >
-                                  <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
-                                </button>
-                              </form>
-                            ) : (
-                              <>
-                                <span className="text-sm font-medium text-[#faf4ea] truncate">
-                                  {seat.name}
-                                </span>
-                                {isMe && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      soundManager.playUiTick();
-                                      setNameDraft(seat.name);
-                                      setEditingName(true);
-                                    }}
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#231912] hover:bg-[#312218] border border-[#f5efe6]/12 text-[10px] text-[#e6be8a] cursor-pointer transition-colors"
-                                    title="Edit your nickname"
-                                  >
-                                    <Pencil className="w-2.5 h-2.5" strokeWidth={1.8} />
-                                    <span>Rename</span>
-                                  </button>
-                                )}
-                              </>
-                            )}
+                            <span className="text-sm font-medium text-[#faf4ea] truncate">
+                              {seat.name}
+                            </span>
                             {seatIsHost && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#2a1d14] text-[#e6be8a]">
                                 Host
                               </span>
                             )}
-                            {isMe && !editingName && (
+                            {isMe && (
                               <span className="text-[10px] text-[#8c7b6b]">You</span>
                             )}
                           </div>

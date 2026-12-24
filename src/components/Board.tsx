@@ -24,6 +24,7 @@ export interface ActiveDiceOverlay {
   rollKey: number;
   throwVector?: DiceThrowVector | null;
   doublesStreak?: number;
+  rollerName?: string;
 }
 
 export type BoardViewMode = '3d' | 'flat';
@@ -966,6 +967,7 @@ export const Board: React.FC<BoardProps> = ({
               speedMultiplier={speedMultiplier}
               throwVector={diceOverlay.throwVector}
               doublesStreak={diceOverlay.doublesStreak}
+              rollerName={diceOverlay.rollerName}
             />
           )}
         </div>
