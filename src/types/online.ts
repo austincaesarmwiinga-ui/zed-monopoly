@@ -92,6 +92,7 @@ export interface OnlineClientSnapshot extends RoomSnapshot {
 
 export type ClientMessage =
   | { type: 'JOIN'; sessionId: string; name: string; tokenId?: string }
+  | { type: 'LEAVE' }
   | { type: 'UPDATE_SEAT'; name?: string; tokenId?: string }
   | { type: 'ADD_BOT'; difficulty: BotDifficulty }
   | { type: 'REMOVE_SEAT'; seatId: string }

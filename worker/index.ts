@@ -41,8 +41,14 @@ export default {
         // Use defaults
       }
 
-      const code = generateRoomCode();
-      const stub = env.GAME_ROOMS.getByName(code);
+      let code = generateRoomCode();
+      let stub = env.GAME_ROOMS.getByName(code);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const meta = await stub.getRoomMeta();
+        if (!meta.exists) break;
+        code = generateRoomCode();
+        stub = env.GAME_ROOMS.getByName(code);
+      }
       const room = await stub.initRoom({
         code,
         hostSessionId: body.hostSessionId || crypto.randomUUID(),

@@ -90,9 +90,16 @@ export class GameRoom extends DurableObject<WorkerEnv> {
   private async syncRegistry(): Promise<void> {
     if (!this.room) return;
     const registry = this.env.LOBBY_REGISTRY.getByName('global');
-    if (this.room.visibility === 'public' && this.room.status === 'lobby' && this.room.seats.length > 0) {
+    const hasConnectedHuman = this.room.seats.some((s) => !s.isBot && s.connected);
+    if (
+      this.room.visibility === 'public' &&
+      this.room.status === 'lobby' &&
+      hasConnectedHuman
+    ) {
       const hostSeat =
-        this.room.seats.find((s) => s.sessionId === this.room!.hostSessionId) ?? this.room.seats[0];
+        this.room.seats.find((s) => s.sessionId === this.room!.hostSessionId) ??
+        this.room.seats.find((s) => !s.isBot && s.connected) ??
+        this.room.seats[0];
       const summary: PublicRoomSummary = {
         code: this.room.code,
         hostName: hostSeat?.name ?? 'Host',
@@ -426,9 +433,35 @@ export class GameRoom extends DurableObject<WorkerEnv> {
         };
         this.room.seats.push(seat);
       }
+
+      // If the lobby's host is offline/gone, promote a connected human so the room is never stuck!
+      if (this.room.status === 'lobby') {
+        const hostSeat = this.room.seats.find((s) => s.sessionId === this.room!.hostSessionId);
+        if (!hostSeat || !hostSeat.connected) {
+          this.room.hostSessionId = targetSession;
+        }
+      }
+
       this.persist();
       await this.syncRegistry();
       this.broadcastRoomState();
+      return;
+    }
+
+    // 1b. EXPLICIT LEAVE (cleanly removes seat in lobby & promotes next connected human to host)
+    if (msg.type === 'LEAVE' && mySeat) {
+      if (this.room.status === 'lobby') {
+        this.room.seats = this.room.seats.filter((s) => s.seatId !== mySeat.seatId);
+        if (this.room.hostSessionId === sessionId) {
+          const nextHost = this.room.seats.find((s) => !s.isBot && s.connected && s.sessionId);
+          if (nextHost?.sessionId) {
+            this.room.hostSessionId = nextHost.sessionId;
+          }
+        }
+        this.persist();
+        await this.syncRegistry();
+        this.broadcastRoomState();
+      }
       return;
     }
 
@@ -817,14 +850,14 @@ export class GameRoom extends DurableObject<WorkerEnv> {
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {
-    this.handleDisconnect(ws);
+    await this.handleDisconnect(ws);
   }
 
   async webSocketError(ws: WebSocket): Promise<void> {
-    this.handleDisconnect(ws);
+    await this.handleDisconnect(ws);
   }
 
-  private handleDisconnect(ws: WebSocket): void {
+  private async handleDisconnect(ws: WebSocket): Promise<void> {
     if (!this.room) return;
     const sessionId = this.getSessionId(ws);
     const remainingForSession = this.ctx
@@ -835,7 +868,15 @@ export class GameRoom extends DurableObject<WorkerEnv> {
     const seat = this.room.seats.find((s) => s.sessionId === sessionId);
     if (seat) {
       seat.connected = false;
+      // In lobby, if the host disconnects and another human is connected, hand host over
+      if (this.room.status === 'lobby' && this.room.hostSessionId === sessionId) {
+        const nextHost = this.room.seats.find((s) => !s.isBot && s.connected && s.sessionId);
+        if (nextHost?.sessionId) {
+          this.room.hostSessionId = nextHost.sessionId;
+        }
+      }
       this.persist();
+      await this.syncRegistry();
       this.broadcastRoomState();
     }
   }

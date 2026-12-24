@@ -115,21 +115,35 @@ export function useOnlineRoom() {
     }
   }, []);
 
-  const disconnectSocket = useCallback(() => {
+  const disconnectSocket = useCallback((sendLeave = false) => {
     intentionalCloseRef.current = true;
     if (reconnectTimerRef.current !== null) {
       window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
     }
-    if (wsRef.current) {
-      wsRef.current.close();
-      wsRef.current = null;
+    const existing = wsRef.current;
+    wsRef.current = null;
+    if (existing) {
+      // Detach handlers first so an async close event on an old socket can NEVER
+      // clobber a newly opened room socket or yank the user back into an old room!
+      existing.onopen = null;
+      existing.onmessage = null;
+      existing.onerror = null;
+      existing.onclose = null;
+      if (sendLeave && existing.readyState === WebSocket.OPEN) {
+        try {
+          existing.send(JSON.stringify({ type: 'LEAVE' } satisfies ClientMessage));
+        } catch {
+          // Ignore send errors on closing socket
+        }
+      }
+      existing.close();
     }
   }, []);
 
   const connectToRoom = useCallback(
     (code: string) => {
-      disconnectSocket();
+      disconnectSocket(false);
       intentionalCloseRef.current = false;
       const normalized = code.trim().toUpperCase();
       setActiveRoomCode(normalized);
@@ -144,6 +158,7 @@ export function useOnlineRoom() {
       wsRef.current = ws;
 
       ws.onopen = () => {
+        if (wsRef.current !== ws) return;
         reconnectAttemptRef.current = 0;
         setConnectionState('connected');
         const joinMsg: ClientMessage = {
@@ -155,6 +170,7 @@ export function useOnlineRoom() {
       };
 
       ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
         try {
           const msg = JSON.parse(String(event.data)) as ServerMessage;
           if (msg.type === 'ROOM_STATE') {
@@ -169,10 +185,12 @@ export function useOnlineRoom() {
       };
 
       ws.onerror = () => {
+        if (wsRef.current !== ws) return;
         setError('Connection error — retrying');
       };
 
       ws.onclose = () => {
+        if (wsRef.current !== ws) return;
         wsRef.current = null;
         if (intentionalCloseRef.current) {
           setConnectionState('idle');
@@ -241,7 +259,7 @@ export function useOnlineRoom() {
   );
 
   const leaveRoom = useCallback(() => {
-    disconnectSocket();
+    disconnectSocket(true);
     setActiveRoomCode(null);
     setRoom(null);
     setConnectionState('idle');
