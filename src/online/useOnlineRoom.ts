@@ -89,6 +89,8 @@ export function useOnlineRoom() {
   const reconnectAttemptRef = useRef(0);
   const intentionalCloseRef = useRef(false);
   const nicknameRef = useRef(nickname);
+  const publicRoomsInFlightRef = useRef(false);
+  const lastPublicRoomsFetchRef = useRef(0);
 
   useEffect(() => {
     nicknameRef.current = nickname;
@@ -101,6 +103,12 @@ export function useOnlineRoom() {
   }, []);
 
   const refreshPublicRooms = useCallback(async () => {
+    const now = Date.now();
+    if (publicRoomsInFlightRef.current || now - lastPublicRoomsFetchRef.current < 1500) {
+      return;
+    }
+    publicRoomsInFlightRef.current = true;
+    lastPublicRoomsFetchRef.current = now;
     setLoadingPublicRooms(true);
     try {
       const res = await fetch('/api/rooms/public');
@@ -111,6 +119,7 @@ export function useOnlineRoom() {
       // Offline or Worker not running locally yet
       setPublicRooms([]);
     } finally {
+      publicRoomsInFlightRef.current = false;
       setLoadingPublicRooms(false);
     }
   }, []);
@@ -198,8 +207,13 @@ export function useOnlineRoom() {
         }
         setConnectionState('reconnecting');
         const attempt = reconnectAttemptRef.current;
-        reconnectAttemptRef.current = Math.min(attempt + 1, 5);
-        const delayMs = Math.min(8000, 900 * Math.pow(1.6, attempt));
+        if (attempt >= 10) {
+          setConnectionState('idle');
+          setError('Disconnected from table — please refresh or rejoin');
+          return;
+        }
+        reconnectAttemptRef.current = attempt + 1;
+        const delayMs = Math.min(15000, 1000 * Math.pow(1.6, Math.min(attempt, 6)));
         reconnectTimerRef.current = window.setTimeout(() => {
           connectToRoom(normalized);
         }, delayMs);

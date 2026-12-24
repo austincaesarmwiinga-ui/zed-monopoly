@@ -1387,7 +1387,7 @@ export function App() {
           publicRooms={online.publicRooms}
           loadingPublicRooms={online.loadingPublicRooms}
           onlineError={online.error}
-          onRefreshPublicRooms={() => void online.refreshPublicRooms()}
+          onRefreshPublicRooms={online.refreshPublicRooms}
           onCreateOnlineRoom={(vis, r) => void online.createRoom(vis, r)}
           onJoinOnlineRoom={(code) => void online.joinRoom(code)}
         />
