@@ -11,6 +11,7 @@ interface PlayerHudCardProps {
   cashDelta?: number | null;
   compact?: boolean;
   slim?: boolean;
+  isOffline?: boolean;
   tradeSelectable?: boolean;
   tradePickingActive?: boolean;
   onSelectForTrade?: (playerId: string) => void;
@@ -87,6 +88,7 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
   cashDelta,
   compact = false,
   slim = false,
+  isOffline = false,
   tradeSelectable = false,
   tradePickingActive = false,
   onSelectForTrade,
@@ -434,7 +436,10 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
               />
               <span className="truncate">{player.name}</span>
             </span>
-            {player.isBot && !isActive && (
+            {isOffline && (
+              <span className="text-[9.5px] text-[#c77d76] shrink-0">Offline</span>
+            )}
+            {!isOffline && player.isBot && !isActive && (
               <span className="text-[9.5px] text-[#9c8c7c] shrink-0">
                 {player.botDifficulty === 'hard'
                   ? 'Hard'

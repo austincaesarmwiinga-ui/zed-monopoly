@@ -16,9 +16,14 @@ interface TradeModalProps {
   state: GameState;
   partnerId: string;
   incomingOffer?: TradeOffer | null;
+  isOnline?: boolean;
   onClose: () => void;
   onSwitchPartner?: () => void;
   onExecuteTrade: (offer: TradeOffer) => void;
+  onSendOnlineProposal?: (offer: Omit<TradeOffer, 'id'>) => void;
+  onAcceptOnlineTrade?: () => void;
+  onCounterOnlineTrade?: (offer: Omit<TradeOffer, 'id'>) => void;
+  onRejectOnlineTrade?: () => void;
 }
 
 type TradeStage = 'compose' | 'review';
@@ -258,9 +263,14 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   state,
   partnerId,
   incomingOffer = null,
+  isOnline = false,
   onClose,
   onSwitchPartner,
   onExecuteTrade,
+  onSendOnlineProposal,
+  onAcceptOnlineTrade,
+  onCounterOnlineTrade,
+  onRejectOnlineTrade,
 }) => {
   // Always keep the human / initiating local player on the LEFT and the other player on the RIGHT
   const fromPlayer = incomingOffer
@@ -354,6 +364,18 @@ export const TradeModal: React.FC<TradeModalProps> = ({
     if (!hasAnySelection) return;
     const offer = buildOffer();
 
+    if (isOnline) {
+      soundManager.playCardFlip();
+      const { id: _ignored, ...payload } = offer;
+      if (isCounterDraft && onCounterOnlineTrade) {
+        onCounterOnlineTrade(payload);
+      } else if (onSendOnlineProposal) {
+        onSendOnlineProposal(payload);
+      }
+      onClose();
+      return;
+    }
+
     if (partner.isBot) {
       const decision = evaluateBotTradeResponse(state, offer);
       if (decision.action === 'accept') {
@@ -393,6 +415,11 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   };
 
   const handleAccept = () => {
+    if (isOnline && onAcceptOnlineTrade) {
+      onAcceptOnlineTrade();
+      onClose();
+      return;
+    }
     const offer = buildOffer();
     onExecuteTrade(offer);
     onClose();
@@ -408,6 +435,9 @@ export const TradeModal: React.FC<TradeModalProps> = ({
 
   const handleReject = () => {
     soundManager.playUiTick();
+    if (isOnline && onRejectOnlineTrade) {
+      onRejectOnlineTrade();
+    }
     onClose();
   };
 

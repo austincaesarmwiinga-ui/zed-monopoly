@@ -13,6 +13,7 @@ import {
   Maximize2,
   Minimize2,
   RotateCcw,
+  Send,
   Settings,
   Smartphone,
   Volume2,
@@ -29,6 +30,7 @@ import {
 } from './components/Board';
 import { DeedModal } from './components/DeedModal';
 import { DiceThrowVector } from './components/Dice3D';
+import { OnlineLobby } from './components/OnlineLobby';
 import { PlayerHudCard } from './components/PlayerHudCard';
 import { PropertiesModal } from './components/PropertiesModal';
 import { SetupScreen } from './components/SetupScreen';
@@ -58,9 +60,12 @@ import {
   unmortgageProperty,
   useJailCard,
 } from './engine/gameEngine';
+import { getRoomCodeFromUrl, useOnlineRoom } from './online/useOnlineRoom';
 import { ColorGroup, GameState, HouseRules, PlayerSetupConfig, TabletopNotice } from './types/game';
 import { soundManager } from './utils/sound';
 import { clearSavedGameState, loadGameState, saveGameState } from './utils/storage';
+
+const QUICK_REACTIONS = ['Good roll', 'Nice trade', 'Ouch', 'No mercy'] as const;
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 const VIEW_MODE_KEY = 'zambia_monopoly_view_mode_v1';
@@ -112,7 +117,15 @@ export function App() {
   const [dismissRotatePrompt, setDismissRotatePrompt] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const [gameState, setGameState] = useState<GameState | null>(null);
+  const online = useOnlineRoom();
+  const isOnlineLobby = Boolean(online.room && online.room.status === 'lobby');
+  const isOnlinePlaying = Boolean(
+    online.room && online.room.status !== 'lobby' && online.room.gameState,
+  );
+
+  const [localGameState, setGameState] = useState<GameState | null>(null);
+  const gameState = isOnlinePlaying ? online.room!.gameState! : localGameState;
+
   const [hasSavedGame, setHasSavedGame] = useState<boolean>(() => Boolean(loadGameState()));
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => soundManager.sfxEnabled);
   const [drumsEnabled, setDrumsEnabled] = useState<boolean>(() => soundManager.drumsEnabled);
@@ -138,13 +151,60 @@ export function App() {
   const [tradePartnerId, setTradePartnerId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showLogDrawer, setShowLogDrawer] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<'log' | 'chat'>('log');
+  const [chatDraft, setChatDraft] = useState('');
+  const [lastSeenChatCount, setLastSeenChatCount] = useState(0);
 
   // Floating cash deltas per player
   const [cashDeltas, setCashDeltas] = useState<Record<string, { amount: number; key: number }>>({});
   const prevCashRef = useRef<Record<string, number>>({});
   const lastNoticeSeqRef = useRef<number>(0);
+  const lastOnlineRollSeqRef = useRef<number>(0);
   const animSessionRef = useRef(0);
   const speedRef = useRef<1 | 2>(1);
+
+  // Auto-join an online room if opened via a shareable ?room=CODE invite link
+  useEffect(() => {
+    const code = getRoomCodeFromUrl();
+    if (code) {
+      void online.joinRoom(code);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Synchronized 3D dice animation for online rolls broadcast from the Durable Object
+  useEffect(() => {
+    const rollEv = online.room?.lastRollBroadcast;
+    if (!isOnlinePlaying || !rollEv || rollEv.seq === lastOnlineRollSeqRef.current) return;
+    lastOnlineRollSeqRef.current = rollEv.seq;
+
+    const rollKey = Date.now();
+    const spd = speedRef.current;
+    setDiceOverlay({ values: rollEv.dice, phase: 'rolling', rollKey, throwVector: null });
+    soundManager.playDiceRoll(spd);
+
+    const t1 = window.setTimeout(() => {
+      setDiceOverlay({ values: rollEv.dice, phase: 'settled', rollKey, throwVector: null });
+    }, Math.round(950 / spd));
+
+    const t2 = window.setTimeout(() => {
+      setDiceOverlay((cur) => (cur?.rollKey === rollKey ? null : cur));
+    }, Math.round(1850 / spd));
+
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [isOnlinePlaying, online.room?.lastRollBroadcast?.seq]);
+
+  // Track unread chat messages when drawer is closed
+  const onlineChatCount = online.room?.chat.length ?? 0;
+  useEffect(() => {
+    if (showLogDrawer && drawerTab === 'chat') {
+      setLastSeenChatCount(onlineChatCount);
+    }
+  }, [showLogDrawer, drawerTab, onlineChatCount]);
+  const unreadChatCount = isOnlinePlaying ? Math.max(0, onlineChatCount - lastSeenChatCount) : 0;
 
   useEffect(() => {
     speedRef.current = speedMultiplier;
@@ -176,13 +236,13 @@ export function App() {
     }
   };
 
-  // Auto-save game state
+  // Auto-save local game state (online games persist in Cloudflare Durable Objects SQLite)
   useEffect(() => {
-    if (gameState) {
-      saveGameState(gameState);
+    if (localGameState && !isOnlinePlaying) {
+      saveGameState(localGameState);
       setHasSavedGame(true);
     }
-  }, [gameState]);
+  }, [localGameState, isOnlinePlaying]);
 
   // Sync adaptive Zambian ngoma groove mood with live game state
   useEffect(() => {
@@ -385,9 +445,10 @@ export function App() {
     setGameState((prev) => (prev ? rollDiceAndMove(prev, [d1, d2]) : prev));
   }, []);
 
-  // Autonomous bot loop — pauses during roll animation, incoming trade review, or Tabletop Event Slip
+  // Autonomous bot loop (local games only — online bots run authoritatively on Cloudflare DO alarms)
   useEffect(() => {
     if (
+      isOnlinePlaying ||
       !gameState ||
       gameState.phase === 'GAME_OVER' ||
       isAnimatingRoll ||
@@ -476,6 +537,11 @@ export function App() {
   };
 
   const handleBuildHouse = (spaceId: number) => {
+    if (isOnlinePlaying) {
+      online.send({ type: 'BUILD_HOUSE', spaceId });
+      triggerBuildCameraSwoop(spaceId);
+      return;
+    }
     setGameState((prev) => {
       if (!prev) return prev;
       const active = prev.players[prev.currentPlayerIndex];
@@ -485,6 +551,75 @@ export function App() {
       }
       return next;
     });
+  };
+
+  const handleSellHouse = (spaceId: number) => {
+    if (isOnlinePlaying) {
+      online.send({ type: 'SELL_HOUSE', spaceId });
+      return;
+    }
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const active = prev.players[prev.currentPlayerIndex];
+      return sellHouse(prev, active.id, spaceId);
+    });
+  };
+
+  const handleMortgage = (spaceId: number) => {
+    if (isOnlinePlaying) {
+      online.send({ type: 'MORTGAGE', spaceId });
+      return;
+    }
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const active = prev.players[prev.currentPlayerIndex];
+      return mortgageProperty(prev, active.id, spaceId);
+    });
+  };
+
+  const handleUnmortgage = (spaceId: number) => {
+    if (isOnlinePlaying) {
+      online.send({ type: 'UNMORTGAGE', spaceId });
+      return;
+    }
+    setGameState((prev) => {
+      if (!prev) return prev;
+      const active = prev.players[prev.currentPlayerIndex];
+      return unmortgageProperty(prev, active.id, spaceId);
+    });
+  };
+
+  const handlePayBail = () => {
+    if (isOnlinePlaying) {
+      online.send({ type: 'PAY_BAIL' });
+      return;
+    }
+    setGameState((prev) => (prev ? payJailBail(prev) : prev));
+  };
+
+  const handleUseJailCard = () => {
+    if (isOnlinePlaying) {
+      online.send({ type: 'USE_JAIL_CARD' });
+      return;
+    }
+    setGameState((prev) => (prev ? useJailCard(prev) : prev));
+  };
+
+  const handleEndTurn = () => {
+    soundManager.playUiTick();
+    if (isOnlinePlaying) {
+      online.send({ type: 'END_TURN' });
+      return;
+    }
+    setGameState((prev) => (prev ? endTurn(prev) : prev));
+  };
+
+  const handleSendChat = (text: string, isReaction = false) => {
+    const clean = text.trim();
+    if (!clean || !isOnlinePlaying) return;
+    soundManager.playUiTick();
+    online.send({ type: 'CHAT', text: clean, isReaction });
+    if (!isReaction) setChatDraft('');
   };
 
   const toggleSfx = () => {
@@ -608,8 +743,26 @@ export function App() {
     setIsPickingTradePartner(false);
     setBoardBuildMode('none');
     if (!gameState || gameState.phase !== 'ROLL' || isAnimatingRoll) return;
+    if (isOnlinePlaying) {
+      online.send({ type: 'ROLL' });
+      return;
+    }
     void executeAnimatedRoll(gameState, throwVector ?? null);
   };
+
+  if (isOnlineLobby && online.room) {
+    return (
+      <div className="h-dvh w-screen overflow-y-auto thin-scroll">
+        <OnlineLobby
+          room={online.room}
+          connectionState={online.connectionState}
+          error={online.error}
+          onSend={online.send}
+          onLeave={online.leaveRoom}
+        />
+      </div>
+    );
+  }
 
   if (!gameState) {
     return (
@@ -618,15 +771,32 @@ export function App() {
           hasSavedGame={hasSavedGame}
           onResumeGame={handleResumeGame}
           onStartGame={handleStartGame}
+          onlineNickname={online.nickname}
+          onChangeOnlineNickname={online.setNickname}
+          publicRooms={online.publicRooms}
+          loadingPublicRooms={online.loadingPublicRooms}
+          onlineError={online.error}
+          onRefreshPublicRooms={() => void online.refreshPublicRooms()}
+          onCreateOnlineRoom={(vis, r) => void online.createRoom(vis, r)}
+          onJoinOnlineRoom={(code) => void online.joinRoom(code)}
         />
       </div>
     );
   }
 
   const currentPlayer = gameState.players[gameState.currentPlayerIndex];
-  const isHumanTurn = !currentPlayer.isBot && !currentPlayer.bankrupt;
+  const localPlayerId = isOnlinePlaying ? online.room?.yourPlayerId ?? null : null;
+  const isHumanTurn = isOnlinePlaying
+    ? Boolean(localPlayerId && currentPlayer.id === localPlayerId && !currentPlayer.bankrupt)
+    : !currentPlayer.isBot && !currentPlayer.bankrupt;
   const canOpenSideTools = isHumanTurn && !isAnimatingRoll && gameState.phase !== 'AUCTION';
   const latestLog = gameState.logs[0];
+
+  const disconnectedSeatByPlayerId = new Set(
+    (online.room?.seats ?? [])
+      .filter((s) => !s.isBot && !s.connected && s.playerId)
+      .map((s) => s.playerId!),
+  );
 
   const ALL_COLOR_GROUPS: ColorGroup[] = [
     'brown',
@@ -702,6 +872,7 @@ export function App() {
                   isActive={idx === gameState.currentPlayerIndex}
                   cashDelta={cashDeltas[p.id]?.amount}
                   compact
+                  isOffline={disconnectedSeatByPlayerId.has(p.id)}
                   tradeSelectable={selectable}
                   tradePickingActive={isPickingTradePartner}
                   onSelectForTrade={handlePickTradePartner}
@@ -905,7 +1076,7 @@ export function App() {
           {isHumanTurn && !isAnimatingRoll && gameState.phase === 'ROLL' && currentPlayer.inJail && (
             <div className="flex flex-col gap-1">
               <button
-                onClick={() => setGameState((prev) => (prev ? payJailBail(prev) : prev))}
+                onClick={handlePayBail}
                 disabled={currentPlayer.cash < JAIL_BAIL}
                 className="w-full py-1.5 px-2.5 rounded-lg bg-[#332318] hover:bg-[#422d1f] disabled:opacity-35 text-[#e8be8c] border border-[#c87d44]/40 font-medium text-[11px] cursor-pointer transition-colors"
               >
@@ -913,7 +1084,7 @@ export function App() {
               </button>
               {currentPlayer.getOutOfJailCards > 0 && (
                 <button
-                  onClick={() => setGameState((prev) => (prev ? useJailCard(prev) : prev))}
+                  onClick={handleUseJailCard}
                   className="w-full py-1.5 px-2.5 rounded-lg bg-[#244e7a] hover:bg-[#2d5f94] text-[#faf4ea] font-medium text-[11px] flex items-center justify-center gap-1 cursor-pointer transition-colors"
                 >
                   <KeyRound className="w-3 h-3" strokeWidth={1.6} /> Jail card
@@ -937,10 +1108,7 @@ export function App() {
 
           {isHumanTurn && !isAnimatingRoll && gameState.phase === 'END_TURN' && (
             <button
-              onClick={() => {
-                soundManager.playUiTick();
-                setGameState((prev) => (prev ? endTurn(prev) : prev));
-              }}
+              onClick={handleEndTurn}
               className={`w-full ${
                 isPhoneLandscape ? 'py-2.5 px-3 text-xs' : 'py-3 px-4 text-sm'
               } rounded-xl bg-[#236b44] hover:bg-[#2a7d50] active:scale-[0.98] text-[#faf4ea] font-semibold shadow-[0_8px_22px_rgba(0,0,0,0.45)] cursor-pointer transition-[background-color,transform] duration-150`}
@@ -1017,7 +1185,7 @@ export function App() {
               }
               if (activeBoardBuildMode === 'sell') {
                 if (sellableSpaceIds.includes(id)) {
-                  setGameState((prev) => (prev ? sellHouse(prev, currentPlayer.id, id) : prev));
+                  handleSellHouse(id);
                 } else {
                   soundManager.playUiTick();
                   setBoardBuildMode('none');
@@ -1056,6 +1224,7 @@ export function App() {
                 isActive={idx === gameState.currentPlayerIndex}
                 cashDelta={cashDeltas[p.id]?.amount}
                 slim={isPhoneLandscape}
+                isOffline={disconnectedSeatByPlayerId.has(p.id)}
                 tradeSelectable={selectable}
                 tradePickingActive={isPickingTradePartner}
                 onSelectForTrade={handlePickTradePartner}
@@ -1074,7 +1243,12 @@ export function App() {
             isPhoneLandscape ? 'py-1 text-[10px]' : 'py-1.5 text-[11px] mt-1'
           } rounded-lg bg-[#1b120d]/85 hover:bg-[#241912] border border-[#f5efe6]/10 text-[#b8a999] hover:text-[#f5efe6] cursor-pointer transition-colors shrink-0`}
         >
-          <span>Match log</span>
+          <span className="flex items-center gap-1.5">
+            <span>{isOnlinePlaying ? 'Log & chat' : 'Match log'}</span>
+            {unreadChatCount > 0 && (
+              <span className="w-2 h-2 rounded-full bg-[#d98a4e]" aria-label="Unread messages" />
+            )}
+          </span>
           <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
         </button>
       </div>
@@ -1139,7 +1313,7 @@ export function App() {
         <div className="flex-1 flex items-center justify-end gap-1.5">
           {isHumanTurn && !isAnimatingRoll && gameState.phase === 'ROLL' && currentPlayer.inJail && (
             <button
-              onClick={() => setGameState((prev) => (prev ? payJailBail(prev) : prev))}
+              onClick={handlePayBail}
               disabled={currentPlayer.cash < JAIL_BAIL}
               className="px-3 py-2 rounded-xl bg-[#332318] text-[#e8be8c] border border-[#c87d44]/40 font-medium text-xs cursor-pointer"
             >
@@ -1160,10 +1334,7 @@ export function App() {
 
           {isHumanTurn && !isAnimatingRoll && gameState.phase === 'END_TURN' && (
             <button
-              onClick={() => {
-                soundManager.playUiTick();
-                setGameState((prev) => (prev ? endTurn(prev) : prev));
-              }}
+              onClick={handleEndTurn}
               className="flex-1 max-w-[210px] py-2.5 px-5 rounded-xl bg-[#236b44] text-[#faf4ea] font-semibold text-sm shadow-lg cursor-pointer active:scale-[0.98]"
             >
               {gameState.rolledDoubles && !currentPlayer.inJail ? 'Roll again' : 'End turn'}
@@ -1220,7 +1391,7 @@ export function App() {
         </div>
       )}
 
-      {/* ================= COLLAPSIBLE MATCH LOG DRAWER ================= */}
+      {/* ================= COLLAPSIBLE MATCH LOG & TABLE CHAT DRAWER ================= */}
       {showLogDrawer && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex justify-end"
@@ -1230,10 +1401,36 @@ export function App() {
             className="w-72 sm:w-80 h-full bg-[#201610] shadow-2xl border-l border-[#f5efe6]/12 flex flex-col"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="bg-[#18100b] border-b border-[#f5efe6]/10 px-4 py-3.5 flex items-center justify-between">
-              <span className="font-display font-semibold text-sm text-[#f5efe6]">
-                Match log · <span className="font-mono-num text-xs text-[#a69584]">Turn {gameState.turnNumber}</span>
-              </span>
+            <div className="bg-[#18100b] border-b border-[#f5efe6]/10 px-4 py-3 flex items-center justify-between gap-2">
+              {isOnlinePlaying ? (
+                <div className="inline-flex rounded-lg bg-[#120c08] border border-[#f5efe6]/8 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setDrawerTab('log')}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
+                      drawerTab === 'log' ? 'bg-[#2a1d14] text-[#faf4ea]' : 'text-[#8c7b6b]'
+                    }`}
+                  >
+                    Log
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDrawerTab('chat')}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors flex items-center gap-1.5 ${
+                      drawerTab === 'chat' ? 'bg-[#2a1d14] text-[#faf4ea]' : 'text-[#8c7b6b]'
+                    }`}
+                  >
+                    <span>Chat</span>
+                    {unreadChatCount > 0 && drawerTab !== 'chat' && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#d98a4e]" />
+                    )}
+                  </button>
+                </div>
+              ) : (
+                <span className="font-display font-semibold text-sm text-[#f5efe6]">
+                  Match log · <span className="font-mono-num text-xs text-[#a69584]">Turn {gameState.turnNumber}</span>
+                </span>
+              )}
               <button
                 onClick={() => setShowLogDrawer(false)}
                 className="p-1 text-[#a69584] hover:text-[#f5efe6] hover:bg-[#f5efe6]/10 rounded-lg cursor-pointer"
@@ -1241,27 +1438,98 @@ export function App() {
                 <ChevronRight className="w-4.5 h-4.5" strokeWidth={1.6} />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto thin-scroll p-3 space-y-1.5">
-              {gameState.logs.map((entry) => (
-                <div
-                  key={entry.id}
-                  className={`text-xs px-3 py-2 rounded-lg border ${
-                    entry.tone === 'money'
-                      ? 'bg-[#17281e] border-[#3d7052]/30 text-[#c9ebd6]'
-                      : entry.tone === 'alert'
-                        ? 'bg-[#301916] border-[#b8463e]/35 text-[#f2b5ae]'
-                        : entry.tone === 'card'
-                          ? 'bg-[#2c2015] border-[#c87d44]/30 text-[#f0d2b0]'
-                          : entry.tone === 'trade'
-                            ? 'bg-[#192433] border-[#4b78a8]/30 text-[#c4ddf5]'
-                            : 'bg-[#19110c] border-[#f5efe6]/6 text-[#cfc0b0]'
-                  }`}
-                >
-                  <span className="font-mono-num text-[10px] text-[#8c7b6b] mr-1.5">T{entry.turn}</span>
-                  {entry.text}
+
+            {isOnlinePlaying && drawerTab === 'chat' ? (
+              <div className="flex-1 flex flex-col min-h-0">
+                <div className="flex-1 overflow-y-auto thin-scroll p-3 space-y-2">
+                  {(online.room?.chat ?? []).length === 0 ? (
+                    <p className="text-xs text-[#7c6d5f] py-8 text-center">
+                      Send a quick reaction or message to the table
+                    </p>
+                  ) : (
+                    (online.room?.chat ?? []).map((m) => (
+                      <div
+                        key={m.id}
+                        className="px-3 py-2 rounded-lg bg-[#160f0a] border border-[#f5efe6]/8 text-xs space-y-0.5"
+                      >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: m.senderColor }}
+                          />
+                          <span className="font-medium text-[#e8d9c8]">{m.senderName}</span>
+                        </div>
+                        <p className={m.isReaction ? 'text-[#f2cfa0] font-medium' : 'text-[#cfc0b0]'}>
+                          {m.text}
+                        </p>
+                      </div>
+                    ))
+                  )}
                 </div>
-              ))}
-            </div>
+
+                {/* Quick Reactions + Short Message Input */}
+                <div className="p-3 border-t border-[#f5efe6]/10 bg-[#18100b] space-y-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {QUICK_REACTIONS.map((phrase) => (
+                      <button
+                        key={phrase}
+                        type="button"
+                        onClick={() => handleSendChat(phrase, true)}
+                        className="px-2 py-1 rounded-md bg-[#241912] hover:bg-[#312218] border border-[#f5efe6]/10 text-[11px] text-[#e6be8a] cursor-pointer transition-colors"
+                      >
+                        {phrase}
+                      </button>
+                    ))}
+                  </div>
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSendChat(chatDraft, false);
+                    }}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={chatDraft}
+                      onChange={(e) => setChatDraft(e.target.value)}
+                      maxLength={140}
+                      placeholder="Say something..."
+                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#120c08] border border-[#f5efe6]/12 text-xs text-[#faf4ea] placeholder-[#7c6d5f] focus:outline-none focus:border-[#d98a4e]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!chatDraft.trim()}
+                      className="w-8 h-8 rounded-lg bg-[#c47438] hover:bg-[#d48244] disabled:opacity-35 text-[#170f0a] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                      aria-label="Send message"
+                    >
+                      <Send className="w-3.5 h-3.5" strokeWidth={1.8} />
+                    </button>
+                  </form>
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 overflow-y-auto thin-scroll p-3 space-y-1.5">
+                {gameState.logs.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`text-xs px-3 py-2 rounded-lg border ${
+                      entry.tone === 'money'
+                        ? 'bg-[#17281e] border-[#3d7052]/30 text-[#c9ebd6]'
+                        : entry.tone === 'alert'
+                          ? 'bg-[#301916] border-[#b8463e]/35 text-[#f2b5ae]'
+                          : entry.tone === 'card'
+                            ? 'bg-[#2c2015] border-[#c87d44]/30 text-[#f0d2b0]'
+                            : entry.tone === 'trade'
+                              ? 'bg-[#192433] border-[#4b78a8]/30 text-[#c4ddf5]'
+                              : 'bg-[#19110c] border-[#f5efe6]/6 text-[#cfc0b0]'
+                    }`}
+                  >
+                    <span className="font-mono-num text-[10px] text-[#8c7b6b] mr-1.5">T{entry.turn}</span>
+                    {entry.text}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1398,29 +1666,65 @@ export function App() {
               {/* Match Controls */}
               <div className="space-y-2 pt-1">
                 <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[#9c8c7c] px-1">
-                  Match
+                  {isOnlinePlaying ? `Online room · ${online.room?.code}` : 'Match'}
                 </p>
 
-                <button
-                  onClick={() => {
-                    cancelAnimations();
-                    setShowSettings(false);
-                    setGameState(null);
-                  }}
-                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#e8d9c8] flex items-center justify-between cursor-pointer transition-colors"
-                >
-                  <span>Back to setup (auto-saved)</span>
-                  <RotateCcw className="w-4 h-4 text-[#a69584]" strokeWidth={1.6} />
-                </button>
+                {isOnlinePlaying && online.room?.isHost && disconnectedSeatByPlayerId.size > 0 && (
+                  <div className="space-y-1.5">
+                    {Array.from(disconnectedSeatByPlayerId).map((pid) => {
+                      const pl = gameState.players.find((x) => x.id === pid);
+                      if (!pl) return null;
+                      return (
+                        <button
+                          key={pid}
+                          onClick={() => {
+                            soundManager.playUiTick();
+                            online.send({ type: 'REPLACE_WITH_BOT', playerId: pid, difficulty: 'medium' });
+                          }}
+                          className="w-full py-2 px-3 rounded-xl bg-[#2a1d14] hover:bg-[#38261a] border border-[#c87d44]/40 text-xs font-medium text-[#f2cfa0] cursor-pointer transition-colors"
+                        >
+                          Replace {pl.name} with AI
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-                <button
-                  onClick={() => {
-                    if (window.confirm('Reset and start a brand new game?')) handleNewGame();
-                  }}
-                  className="w-full py-2.5 px-3.5 rounded-xl bg-[#361916] hover:bg-[#47211d] border border-[#b8463e]/35 text-[#f09e97] font-medium text-xs cursor-pointer transition-colors"
-                >
-                  Reset saved match
-                </button>
+                {isOnlinePlaying ? (
+                  <button
+                    onClick={() => {
+                      cancelAnimations();
+                      setShowSettings(false);
+                      online.leaveRoom();
+                    }}
+                    className="w-full py-2.5 px-3.5 rounded-xl bg-[#361916] hover:bg-[#47211d] border border-[#b8463e]/35 text-[#f09e97] font-medium text-xs cursor-pointer transition-colors"
+                  >
+                    Leave online room
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => {
+                        cancelAnimations();
+                        setShowSettings(false);
+                        setGameState(null);
+                      }}
+                      className="w-full py-2.5 px-3.5 rounded-xl bg-[#1b130e] hover:bg-[#2b1e16] border border-[#f5efe6]/10 text-xs font-medium text-[#e8d9c8] flex items-center justify-between cursor-pointer transition-colors"
+                    >
+                      <span>Back to setup (auto-saved)</span>
+                      <RotateCcw className="w-4 h-4 text-[#a69584]" strokeWidth={1.6} />
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        if (window.confirm('Reset and start a brand new game?')) handleNewGame();
+                      }}
+                      className="w-full py-2.5 px-3.5 rounded-xl bg-[#361916] hover:bg-[#47211d] border border-[#b8463e]/35 text-[#f09e97] font-medium text-xs cursor-pointer transition-colors"
+                    >
+                      Reset saved match
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>
@@ -1431,19 +1735,52 @@ export function App() {
       {!isAnimatingRoll && !flyingCardDeck && (
         <ActionModals
           state={gameState}
-          onBuy={() => setGameState((prev) => (prev ? buyCurrentProperty(prev) : prev))}
-          onStartAuction={() => setGameState((prev) => (prev ? startAuction(prev) : prev))}
-          onBid={(pid, amt) => setGameState((prev) => (prev ? placeAuctionBid(prev, pid, amt) : prev))}
-          onPassAuction={(pid) => setGameState((prev) => (prev ? passAuction(prev, pid) : prev))}
-          onResolveCard={() => setGameState((prev) => (prev ? resolveActiveCard(prev) : prev))}
-          onPayDebt={() => setGameState((prev) => (prev ? payPendingDebt(prev) : prev))}
+          localPlayerId={localPlayerId}
+          onBuy={() =>
+            isOnlinePlaying
+              ? online.send({ type: 'BUY' })
+              : setGameState((prev) => (prev ? buyCurrentProperty(prev) : prev))
+          }
+          onStartAuction={() =>
+            isOnlinePlaying
+              ? online.send({ type: 'START_AUCTION' })
+              : setGameState((prev) => (prev ? startAuction(prev) : prev))
+          }
+          onBid={(pid, amt) =>
+            isOnlinePlaying
+              ? online.send({ type: 'BID', amount: amt })
+              : setGameState((prev) => (prev ? placeAuctionBid(prev, pid, amt) : prev))
+          }
+          onPassAuction={(pid) =>
+            isOnlinePlaying
+              ? online.send({ type: 'PASS_AUCTION' })
+              : setGameState((prev) => (prev ? passAuction(prev, pid) : prev))
+          }
+          onResolveCard={() =>
+            isOnlinePlaying
+              ? online.send({ type: 'RESOLVE_CARD' })
+              : setGameState((prev) => (prev ? resolveActiveCard(prev) : prev))
+          }
+          onPayDebt={() =>
+            isOnlinePlaying
+              ? online.send({ type: 'PAY_DEBT' })
+              : setGameState((prev) => (prev ? payPendingDebt(prev) : prev))
+          }
           onDeclareBankruptcy={() =>
-            setGameState((prev) =>
-              prev && prev.pendingDebt ? declareBankruptcy(prev, prev.pendingDebt.debtorId) : prev,
-            )
+            isOnlinePlaying
+              ? online.send({ type: 'BANKRUPT' })
+              : setGameState((prev) =>
+                  prev && prev.pendingDebt ? declareBankruptcy(prev, prev.pendingDebt.debtorId) : prev,
+                )
           }
           onOpenProperties={() => setShowProperties(true)}
-          onNewGame={handleNewGame}
+          onNewGame={() => {
+            if (isOnlinePlaying) {
+              online.leaveRoom();
+            } else {
+              handleNewGame();
+            }
+          }}
         />
       )}
 
@@ -1453,15 +1790,9 @@ export function App() {
           spaceId={selectedSpaceId}
           onClose={() => setSelectedSpaceId(null)}
           onBuildHouse={handleBuildHouse}
-          onSellHouse={(id) =>
-            setGameState((prev) => (prev ? sellHouse(prev, currentPlayer.id, id) : prev))
-          }
-          onMortgage={(id) =>
-            setGameState((prev) => (prev ? mortgageProperty(prev, currentPlayer.id, id) : prev))
-          }
-          onUnmortgage={(id) =>
-            setGameState((prev) => (prev ? unmortgageProperty(prev, currentPlayer.id, id) : prev))
-          }
+          onSellHouse={handleSellHouse}
+          onMortgage={handleMortgage}
+          onUnmortgage={handleUnmortgage}
         />
       )}
 
@@ -1470,16 +1801,10 @@ export function App() {
           state={gameState}
           onClose={() => setShowProperties(false)}
           onBuildHouse={handleBuildHouse}
-          onSellHouse={(id) =>
-            setGameState((prev) => (prev ? sellHouse(prev, currentPlayer.id, id) : prev))
-          }
-          onMortgage={(id) =>
-            setGameState((prev) => (prev ? mortgageProperty(prev, currentPlayer.id, id) : prev))
-          }
-          onUnmortgage={(id) =>
-            setGameState((prev) => (prev ? unmortgageProperty(prev, currentPlayer.id, id) : prev))
-          }
-          onUseJailCard={() => setGameState((prev) => (prev ? useJailCard(prev) : prev))}
+          onSellHouse={handleSellHouse}
+          onMortgage={handleMortgage}
+          onUnmortgage={handleUnmortgage}
+          onUseJailCard={handleUseJailCard}
         />
       )}
 
@@ -1529,26 +1854,53 @@ export function App() {
         <TradeModal
           state={gameState}
           partnerId={tradePartnerId}
+          isOnline={isOnlinePlaying}
           onClose={() => setTradePartnerId(null)}
           onSwitchPartner={() => {
             setTradePartnerId(null);
             setIsPickingTradePartner(true);
           }}
           onExecuteTrade={(offer) => setGameState((prev) => (prev ? executeTrade(prev, offer) : prev))}
+          onSendOnlineProposal={(offer) => online.send({ type: 'PROPOSE_TRADE', offer })}
         />
       )}
 
-      {/* Incoming proactive trade offer from an AI bot to a Human player */}
-      {gameState.pendingTrade && (
-        <TradeModal
-          key={gameState.pendingTrade.id}
-          state={gameState}
-          partnerId={gameState.pendingTrade.fromPlayerId}
-          incomingOffer={gameState.pendingTrade}
-          onClose={() => setGameState((prev) => (prev ? dismissPendingTrade(prev) : prev))}
-          onExecuteTrade={(offer) => setGameState((prev) => (prev ? executeTrade(prev, offer) : prev))}
-        />
-      )}
+      {/* Incoming trade offer (online: shown only to recipient; local: bot offer to human) */}
+      {gameState.pendingTrade &&
+        (!isOnlinePlaying || gameState.pendingTrade.toPlayerId === localPlayerId) && (
+          <TradeModal
+            key={gameState.pendingTrade.id}
+            state={gameState}
+            partnerId={gameState.pendingTrade.fromPlayerId}
+            incomingOffer={gameState.pendingTrade}
+            isOnline={isOnlinePlaying}
+            onClose={() => {
+              if (isOnlinePlaying) {
+                online.send({ type: 'REJECT_TRADE' });
+              } else {
+                setGameState((prev) => (prev ? dismissPendingTrade(prev) : prev));
+              }
+            }}
+            onExecuteTrade={(offer) =>
+              setGameState((prev) => (prev ? executeTrade(prev, offer) : prev))
+            }
+            onAcceptOnlineTrade={() => online.send({ type: 'ACCEPT_TRADE' })}
+            onCounterOnlineTrade={(offer) => online.send({ type: 'COUNTER_TRADE', offer })}
+            onRejectOnlineTrade={() => online.send({ type: 'REJECT_TRADE' })}
+          />
+        )}
+
+      {/* Online waiting pill when you proposed a trade and the other player is deciding */}
+      {isOnlinePlaying &&
+        gameState.pendingTrade &&
+        gameState.pendingTrade.fromPlayerId === localPlayerId && (
+          <div className="fixed top-3 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-[#1b130e]/95 border border-[#d98a4e]/55 text-xs text-[#f5efe6] shadow-lg animate-sheet-rise">
+            Waiting for{' '}
+            {gameState.players.find((p) => p.id === gameState.pendingTrade?.toPlayerId)?.name ??
+              'player'}{' '}
+            to respond to trade
+          </div>
+        )}
     </div>
   );
 }

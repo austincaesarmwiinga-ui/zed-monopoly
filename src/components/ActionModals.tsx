@@ -14,6 +14,8 @@ import { TokenPiece } from './TokenPiece';
 
 interface ActionModalsProps {
   state: GameState;
+  /** When playing online, only allow controls when the active actor matches localPlayerId */
+  localPlayerId?: string | null;
   onBuy: () => void;
   onStartAuction: () => void;
   onBid: (playerId: string, amount: number) => void;
@@ -27,6 +29,7 @@ interface ActionModalsProps {
 
 export const ActionModals: React.FC<ActionModalsProps> = ({
   state,
+  localPlayerId = null,
   onBuy,
   onStartAuction,
   onBid,
@@ -38,6 +41,8 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   onNewGame,
 }) => {
   const currentPlayer = state.players[state.currentPlayerIndex];
+  const canControlPlayer = (playerId: string, isBot: boolean) =>
+    !isBot && (localPlayerId === null || localPlayerId === playerId);
 
   // 1. UNOWNED PROPERTY DEED OFFER
   if (state.phase === 'BUY_OR_AUCTION' && state.pendingSpaceId !== null) {
@@ -134,7 +139,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
           </div>
 
           {/* Grounded Mukwa Action Bar */}
-          {!currentPlayer.isBot ? (
+          {canControlPlayer(currentPlayer.id, currentPlayer.isBot) ? (
             <div className="w-full flex items-center gap-2 bg-[#211711]/95 border border-[#c87d44]/35 p-2 rounded-xl shadow-2xl">
               <button
                 onClick={onBuy}
@@ -227,7 +232,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
                   <span className="font-mono-num text-[#9c8c7c]">({formatKwacha(activeBidder.cash)})</span>
                 </p>
 
-                {activeBidder.isBot ? (
+                {!canControlPlayer(activeBidder.id, activeBidder.isBot) ? (
                   <p className="text-xs text-center text-[#d9a870] py-2">
                     {activeBidder.name} is weighing a bid...
                   </p>
@@ -294,7 +299,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
               {state.activeCard.description}
             </p>
 
-            {!currentPlayer.isBot ? (
+            {canControlPlayer(currentPlayer.id, currentPlayer.isBot) ? (
               <button
                 onClick={onResolveCard}
                 className="mt-2 px-8 py-2.5 rounded-lg bg-[#241912] hover:bg-[#36261b] text-[#f5efe6] font-medium text-sm cursor-pointer transition-colors"
@@ -315,7 +320,7 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   // 4. DEBT RESOLUTION MODAL
   if (state.phase === 'DEBT' && state.pendingDebt) {
     const debtor = getPlayerById(state, state.pendingDebt.debtorId);
-    if (debtor && !debtor.isBot) {
+    if (debtor && canControlPlayer(debtor.id, debtor.isBot)) {
       const canPayNow = debtor.cash >= state.pendingDebt.amount;
       return (
         <div className="fixed inset-0 z-40 bg-black/65 backdrop-blur-[2px] flex items-center justify-center p-4">

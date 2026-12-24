@@ -1,7 +1,19 @@
-import React, { useState } from 'react';
-import { Bot, Check, Play, Plus, RotateCcw, Trash2, User } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Bot,
+  Check,
+  Globe,
+  Lock,
+  Play,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  User,
+} from 'lucide-react';
 import { STARTING_CASH, ZAMBIA_TOKENS, formatKwacha } from '../data/zambiaBoard';
 import { BotDifficulty, HouseRules, PlayerSetupConfig } from '../types/game';
+import type { PublicRoomSummary, RoomVisibility } from '../types/online';
 import { soundManager } from '../utils/sound';
 import { TokenPiece } from './TokenPiece';
 
@@ -9,6 +21,14 @@ interface SetupScreenProps {
   hasSavedGame: boolean;
   onResumeGame: () => void;
   onStartGame: (players: PlayerSetupConfig[], rules: HouseRules) => void;
+  onlineNickname: string;
+  onChangeOnlineNickname: (name: string) => void;
+  publicRooms: PublicRoomSummary[];
+  loadingPublicRooms: boolean;
+  onlineError: string | null;
+  onRefreshPublicRooms: () => void;
+  onCreateOnlineRoom: (visibility: RoomVisibility, rules: HouseRules) => void;
+  onJoinOnlineRoom: (code: string) => void;
 }
 
 const DEFAULT_NAMES = ['Chanda', 'Mutale', 'Bwalya', 'Mwamba', 'Thandiwe', 'Kabwe'];
@@ -74,7 +94,18 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   hasSavedGame,
   onResumeGame,
   onStartGame,
+  onlineNickname,
+  onChangeOnlineNickname,
+  publicRooms,
+  loadingPublicRooms,
+  onlineError,
+  onRefreshPublicRooms,
+  onCreateOnlineRoom,
+  onJoinOnlineRoom,
 }) => {
+  const [mode, setMode] = useState<'local' | 'online'>('local');
+  const [joinCode, setJoinCode] = useState('');
+  const [roomVisibility, setRoomVisibility] = useState<RoomVisibility>('private');
   const [players, setPlayers] = useState<PlayerSetupConfig[]>(MATCH_PRESETS[0].players);
   const [activePresetId, setActivePresetId] = useState<string | null>('classic');
   const [openTokenPickerIdx, setOpenTokenPickerIdx] = useState<number | null>(null);
@@ -85,6 +116,12 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
     exactGoBonus: false,
     fastStart: false,
   });
+
+  useEffect(() => {
+    if (mode === 'online') {
+      onRefreshPublicRooms();
+    }
+  }, [mode, onRefreshPublicRooms]);
 
   const applyPreset = (preset: MatchPreset) => {
     soundManager.playUiTick();
@@ -259,6 +296,189 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
 
         {/* ================= RIGHT TABLE SETUP COLUMN ================= */}
         <div className="rounded-2xl bg-[#1b130e] border border-[#f5efe6]/12 shadow-[0_20px_48px_rgba(0,0,0,0.55)] p-4 sm:p-5 flex flex-col justify-between gap-4 min-h-0">
+          {/* Local vs Online Mode Switcher */}
+          <div className="grid grid-cols-2 rounded-xl bg-[#140e0a] border border-[#f5efe6]/8 p-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.playUiTick();
+                setMode('local');
+              }}
+              className={`py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
+                mode === 'local'
+                  ? 'bg-[#2a1d14] text-[#faf4ea] border border-[#d98a4e]/45'
+                  : 'text-[#8c7b6b] hover:text-[#e8d9c8] border border-transparent'
+              }`}
+            >
+              Local table
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.playUiTick();
+                setMode('online');
+              }}
+              className={`py-1.5 rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                mode === 'online'
+                  ? 'bg-[#2a1d14] text-[#faf4ea] border border-[#d98a4e]/45'
+                  : 'text-[#8c7b6b] hover:text-[#e8d9c8] border border-transparent'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5 text-[#d98a4e]" strokeWidth={1.6} />
+              Online room
+            </button>
+          </div>
+
+          {mode === 'online' ? (
+            <div className="flex flex-col flex-1 min-h-0 justify-between gap-4">
+              {/* Nickname + Create / Join */}
+              <div className="space-y-3 shrink-0">
+                <div className="space-y-1">
+                  <label className="text-xs text-[#9c8c7c]" htmlFor="online-nickname">
+                    Your display name
+                  </label>
+                  <input
+                    id="online-nickname"
+                    type="text"
+                    value={onlineNickname}
+                    onChange={(e) => onChangeOnlineNickname(e.target.value)}
+                    maxLength={18}
+                    placeholder="Enter name"
+                    className="w-full px-3 py-2 text-sm font-medium bg-[#140e0a] text-[#faf4ea] placeholder-[#7c6d5f] border border-[#f5efe6]/10 rounded-xl focus:outline-none focus:border-[#d98a4e]"
+                  />
+                </div>
+
+                {/* Create Room Box */}
+                <div className="rounded-xl bg-[#140e0a] border border-[#f5efe6]/8 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[#e8d9c8]">Create a new table</span>
+                    <div className="inline-flex rounded-lg bg-[#1c140f] border border-[#f5efe6]/8 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setRoomVisibility('private')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] cursor-pointer transition-colors ${
+                          roomVisibility === 'private'
+                            ? 'bg-[#2e2017] text-[#faf4ea]'
+                            : 'text-[#8c7b6b]'
+                        }`}
+                      >
+                        <Lock className="w-3 h-3" strokeWidth={1.6} /> Private
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRoomVisibility('public')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] cursor-pointer transition-colors ${
+                          roomVisibility === 'public'
+                            ? 'bg-[#1b3325] text-[#d9f0e2]'
+                            : 'text-[#8c7b6b]'
+                        }`}
+                      >
+                        <Globe className="w-3 h-3" strokeWidth={1.6} /> Public
+                      </button>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundManager.unlock();
+                      soundManager.playUiTick();
+                      onCreateOnlineRoom(roomVisibility, rules);
+                    }}
+                    className="w-full py-2.5 rounded-xl bg-[#f2e8da] hover:bg-[#faf4ea] text-[#170f0a] font-semibold text-xs cursor-pointer transition-colors"
+                  >
+                    Create {roomVisibility === 'public' ? 'open table' : 'private room'}
+                  </button>
+                </div>
+
+                {/* Join by Code */}
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8))}
+                    placeholder="Room code (e.g. ZM4821)"
+                    className="flex-1 px-3 py-2 text-xs font-mono-num tracking-wider bg-[#140e0a] text-[#faf4ea] placeholder-[#7c6d5f] border border-[#f5efe6]/10 rounded-xl focus:outline-none focus:border-[#d98a4e]"
+                  />
+                  <button
+                    type="button"
+                    disabled={joinCode.trim().length < 4}
+                    onClick={() => {
+                      soundManager.unlock();
+                      soundManager.playUiTick();
+                      onJoinOnlineRoom(joinCode);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#c47438] hover:bg-[#d48244] disabled:bg-[#2a1f18] disabled:text-[#7c6d5f] text-[#170f0a] font-semibold text-xs cursor-pointer disabled:cursor-not-allowed transition-colors"
+                  >
+                    Join
+                  </button>
+                </div>
+
+                {onlineError && <p className="text-xs text-[#e8a49c]">{onlineError}</p>}
+              </div>
+
+              {/* Public Open Tables List */}
+              <div className="flex flex-col flex-1 min-h-0 gap-2 pt-2 border-t border-[#f5efe6]/8">
+                <div className="flex items-center justify-between shrink-0">
+                  <span className="text-xs font-medium text-[#c9b8a6]">Open tables</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundManager.playUiTick();
+                      onRefreshPublicRooms();
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] text-[#9c8c7c] hover:text-[#faf4ea] cursor-pointer transition-colors"
+                  >
+                    <RefreshCw
+                      className={`w-3 h-3 ${loadingPublicRooms ? 'animate-spin' : ''}`}
+                      strokeWidth={1.7}
+                    />
+                    Refresh
+                  </button>
+                </div>
+
+                <div className="flex-1 min-h-0 overflow-y-auto thin-scroll pr-1 space-y-1.5">
+                  {publicRooms.length === 0 ? (
+                    <p className="text-xs text-[#7c6d5f] py-8 text-center">
+                      No public open tables waiting right now
+                    </p>
+                  ) : (
+                    publicRooms.map((r) => (
+                      <div
+                        key={r.code}
+                        className="px-3 py-2.5 rounded-xl bg-[#140e0a] border border-[#f5efe6]/8 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono-num text-xs font-semibold text-[#faf4ea]">
+                              {r.code}
+                            </span>
+                            <span className="text-xs text-[#b8a999] truncate">
+                              {r.hostName}&apos;s table
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-[#8c7b6b] font-mono-num mt-0.5">
+                            {r.playerCount}/{r.maxPlayers} players
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundManager.unlock();
+                            soundManager.playUiTick();
+                            onJoinOnlineRoom(r.code);
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#236b44] hover:bg-[#2a7d50] text-[#faf4ea] text-xs font-medium cursor-pointer transition-colors shrink-0"
+                        >
+                          Join
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
           {/* Players Roster (fixed-height scroll region on desktop so layout never shifts) */}
           <div className="flex flex-col flex-1 min-h-0 gap-3">
             <div className="flex items-center justify-between shrink-0">
@@ -492,6 +712,8 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
               Start match
             </button>
           </div>
+            </>
+          )}
         </div>
       </div>
     </div>
