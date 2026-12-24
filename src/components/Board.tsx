@@ -833,10 +833,31 @@ export const Board: React.FC<BoardProps> = ({
                 <p className="font-display text-sm sm:text-base font-bold tracking-wide text-[#f4cfa0] leading-tight">
                   Deal Sealed
                 </p>
-                {activeNotice.subtitle && (
-                  <p className="text-[10.5px] sm:text-[11px] text-[#c7b6a4] mt-0.5 leading-tight">
-                    {activeNotice.subtitle}
-                  </p>
+                {activeNotice.tradeDetails ? (
+                  <div className="mt-2 pt-2 border-t border-[#f5efe6]/10 space-y-1 text-left">
+                    <div className="flex items-start justify-between gap-2 text-[10px] sm:text-[11px] leading-snug">
+                      <span className="text-[#9c8c7c] shrink-0 font-medium">
+                        {noticeFrom?.name ?? 'Sender'} gave
+                      </span>
+                      <span className="text-[#f5efe6] text-right font-medium">
+                        {activeNotice.tradeDetails.fromSummary}
+                      </span>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 text-[10px] sm:text-[11px] leading-snug">
+                      <span className="text-[#9c8c7c] shrink-0 font-medium">
+                        {noticeTo?.name ?? 'Partner'} gave
+                      </span>
+                      <span className="text-[#f5efe6] text-right font-medium">
+                        {activeNotice.tradeDetails.toSummary}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  activeNotice.subtitle && (
+                    <p className="text-[10.5px] sm:text-[11px] text-[#c7b6a4] mt-0.5 leading-tight">
+                      {activeNotice.subtitle}
+                    </p>
+                  )
                 )}
               </div>
             </div>

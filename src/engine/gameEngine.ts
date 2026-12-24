@@ -1120,6 +1120,98 @@ export function unmortgageProperty(state: GameState, playerId: string, spaceId: 
   return withEvent(next, 'money_paid');
 }
 
+export function formatTradeSideSummary(
+  propertyIds: number[],
+  cash: number,
+  jailCards: number,
+): string {
+  const parts: string[] = [];
+  if (propertyIds.length > 0) {
+    const names = propertyIds
+      .map((id) => ZAMBIA_BOARD[id]?.shortName)
+      .filter((name): name is string => Boolean(name));
+    if (names.length > 0) {
+      parts.push(names.join(', '));
+    }
+  }
+  if (cash > 0) {
+    parts.push(formatKwacha(cash));
+  }
+  if (jailCards > 0) {
+    parts.push(jailCards > 1 ? `Jail Pass ×${jailCards}` : 'Jail Pass');
+  }
+  return parts.length > 0 ? parts.join(' + ') : 'Nothing';
+}
+
+export function formatTradeSummary(
+  state: GameState,
+  offer: TradeOffer,
+): {
+  fromName: string;
+  toName: string;
+  fromSummary: string;
+  toSummary: string;
+} {
+  const from = getPlayerById(state, offer.fromPlayerId);
+  const to = getPlayerById(state, offer.toPlayerId);
+  return {
+    fromName: from?.name ?? 'Player',
+    toName: to?.name ?? 'Player',
+    fromSummary: formatTradeSideSummary(
+      offer.offerPropertyIds,
+      offer.offerCash,
+      offer.offerJailCards,
+    ),
+    toSummary: formatTradeSideSummary(
+      offer.requestPropertyIds,
+      offer.requestCash,
+      offer.requestJailCards,
+    ),
+  };
+}
+
+export function logTradeProposal(
+  state: GameState,
+  offer: TradeOffer,
+  isCounter = false,
+): GameState {
+  const { fromName, toName, fromSummary, toSummary } = formatTradeSummary(state, offer);
+  const verb = isCounter ? 'countered' : 'proposed a trade to';
+  return appendLog(
+    state,
+    `${fromName} ${verb} ${toName}: offers ${fromSummary} for ${toSummary}.`,
+    'trade',
+  );
+}
+
+export function logTradeRejection(
+  state: GameState,
+  offer: TradeOffer,
+  reason?: string,
+): GameState {
+  const { fromName, toName, fromSummary, toSummary } = formatTradeSummary(state, offer);
+  const reasonSuffix = reason ? ` (${reason})` : '';
+  return appendLog(
+    state,
+    `${toName} declined ${fromName}'s trade (${fromSummary} for ${toSummary})${reasonSuffix}.`,
+    'trade',
+  );
+}
+
+export function cancelPendingTrade(state: GameState): GameState {
+  if (!state.pendingTrade) return state;
+  const { fromName, toName, fromSummary, toSummary } = formatTradeSummary(
+    state,
+    state.pendingTrade,
+  );
+  const next: GameState = { ...state, pendingTrade: null };
+  return appendLog(
+    next,
+    `${fromName} withdrew trade offer to ${toName} (${fromSummary} for ${toSummary}).`,
+    'trade',
+  );
+}
+
 export function executeTrade(state: GameState, offer: TradeOffer): GameState {
   const from = getPlayerById(state, offer.fromPlayerId);
   const to = getPlayerById(state, offer.toPlayerId);
@@ -1155,27 +1247,33 @@ export function executeTrade(state: GameState, offer: TradeOffer): GameState {
     nextProps[id] = { ...nextProps[id], ownerId: from.id };
   }
 
+  const { fromSummary, toSummary } = formatTradeSummary(state, offer);
+
   next = { ...next, properties: nextProps, pendingTrade: null };
-  next = appendLog(next, `Trade completed between ${from.name} and ${to.name}.`, 'trade');
+  next = appendLog(
+    next,
+    `Trade completed: ${from.name} gave ${fromSummary} ↔ ${to.name} gave ${toSummary}.`,
+    'trade',
+  );
   next = withNotice(next, {
     kind: 'trade',
     title: 'Trade completed',
     subtitle: `${from.name} & ${to.name}`,
     fromPlayerId: from.id,
     toPlayerId: to.id,
+    tradeDetails: {
+      fromSummary,
+      toSummary,
+    },
   });
   return withEvent(next, 'trade');
 }
 
 export function dismissPendingTrade(state: GameState): GameState {
   if (!state.pendingTrade) return state;
-  const from = getPlayerById(state, state.pendingTrade.fromPlayerId);
-  const to = getPlayerById(state, state.pendingTrade.toPlayerId);
+  const offer = state.pendingTrade;
   const next: GameState = { ...state, pendingTrade: null };
-  if (from && to) {
-    return appendLog(next, `${to.name} declined ${from.name}'s trade offer.`, 'trade');
-  }
-  return next;
+  return logTradeRejection(next, offer);
 }
 
 export function payPendingDebt(state: GameState): GameState {

@@ -20,6 +20,7 @@ interface TradeModalProps {
   onClose: () => void;
   onSwitchPartner?: () => void;
   onExecuteTrade: (offer: TradeOffer) => void;
+  onLogBotRejection?: (offer: TradeOffer, reason: string) => void;
   onSendOnlineProposal?: (offer: Omit<TradeOffer, 'id'>) => void;
   onAcceptOnlineTrade?: () => void;
   onCounterOnlineTrade?: (offer: Omit<TradeOffer, 'id'>) => void;
@@ -267,6 +268,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   onClose,
   onSwitchPartner,
   onExecuteTrade,
+  onLogBotRejection,
   onSendOnlineProposal,
   onAcceptOnlineTrade,
   onCounterOnlineTrade,
@@ -431,11 +433,12 @@ export const TradeModal: React.FC<TradeModalProps> = ({
           setRequestJailCards(c.requestJailCards);
           setReviewer('me');
           setStage('review');
-          setStatusNote(`${partner.name} sent a counter-offer`);
+          setStatusNote(`${partner.name} countered — ${decision.reason}`);
           return;
         }
         soundManager.playUiTick();
-        setStatusNote(`${partner.name} rejected — ${decision.reason.toLowerCase()}`);
+        onLogBotRejection?.(offer, decision.reason);
+        setStatusNote(`${partner.name} rejected — ${decision.reason}`);
       }, thinkMs);
       return;
     }

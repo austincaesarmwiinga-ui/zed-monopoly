@@ -181,6 +181,10 @@ export interface TabletopNotice {
   amount?: number;
   fromPlayerId?: string;
   toPlayerId?: string;
+  tradeDetails?: {
+    fromSummary: string;
+    toSummary: string;
+  };
 }
 
 export interface GameState {

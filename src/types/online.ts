@@ -111,6 +111,7 @@ export type ClientMessage =
   | { type: 'ACCEPT_TRADE' }
   | { type: 'COUNTER_TRADE'; offer: Omit<TradeOffer, 'id'> }
   | { type: 'REJECT_TRADE' }
+  | { type: 'CANCEL_TRADE' }
   | { type: 'CHAT'; text: string; isReaction?: boolean };
 
 export type ServerMessage =

@@ -15,6 +15,12 @@
     background-color: #1b130e;
     color: #f5efe6;
   }
+
+  input,
+  textarea {
+    user-select: text;
+    -webkit-user-select: text;
+  }
 }
 
 .font-display {

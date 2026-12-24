@@ -4,12 +4,15 @@ import { evaluateBotTradeResponse, runBotStep } from '../src/engine/botAI';
 import {
   buildHouse,
   buyCurrentProperty,
+  cancelPendingTrade,
   createInitialGameState,
   declareBankruptcy,
   dismissPendingTrade,
   endTurn,
   executeTrade,
   getCardMovePlan,
+  logTradeProposal,
+  logTradeRejection,
   mortgageProperty,
   passAuction,
   payJailBail,
@@ -652,6 +655,15 @@ export class GameRoom extends DurableObject<WorkerEnv> {
       return;
     }
 
+    if (msg.type === 'CANCEL_TRADE') {
+      if (!gs.pendingTrade || gs.pendingTrade.fromPlayerId !== myPlayerId) return;
+      this.room.gameState = cancelPendingTrade(gs);
+      this.persist();
+      this.broadcastRoomState();
+      await this.scheduleBotAlarmIfNeeded();
+      return;
+    }
+
     if (msg.type === 'COUNTER_TRADE') {
       if (!gs.pendingTrade || gs.pendingTrade.toPlayerId !== myPlayerId) return;
       const counterOffer: TradeOffer = {
@@ -667,26 +679,33 @@ export class GameRoom extends DurableObject<WorkerEnv> {
           this.room.gameState = executeTrade(gs, counterOffer);
         } else if (decision.action === 'counter') {
           const c = decision.counterOffer;
+          const botCounter: TradeOffer = {
+            ...c,
+            fromPlayerId: target.id,
+            toPlayerId: myPlayerId,
+            offerCash: c.requestCash,
+            offerPropertyIds: c.requestPropertyIds,
+            offerJailCards: c.requestJailCards,
+            requestCash: c.offerCash,
+            requestPropertyIds: c.offerPropertyIds,
+            requestJailCards: c.offerJailCards,
+          };
+          const logged = logTradeProposal(gs, botCounter, true);
           this.room.gameState = {
-            ...gs,
-            pendingTrade: {
-              ...c,
-              fromPlayerId: target.id,
-              toPlayerId: myPlayerId,
-              offerCash: c.requestCash,
-              offerPropertyIds: c.requestPropertyIds,
-              offerJailCards: c.requestJailCards,
-              requestCash: c.offerCash,
-              requestPropertyIds: c.offerPropertyIds,
-              requestJailCards: c.offerJailCards,
-            },
+            ...logged,
+            pendingTrade: botCounter,
           };
         } else {
-          this.room.gameState = dismissPendingTrade(gs);
-          this.sendError(ws, `${target.name} rejected the counter-offer`);
+          this.room.gameState = logTradeRejection(
+            { ...gs, pendingTrade: null },
+            counterOffer,
+            decision.reason,
+          );
+          this.sendError(ws, `${target.name} rejected — ${decision.reason}`);
         }
       } else {
-        this.room.gameState = { ...gs, pendingTrade: counterOffer };
+        const logged = logTradeProposal(gs, counterOffer, true);
+        this.room.gameState = { ...logged, pendingTrade: counterOffer };
       }
       this.persist();
       this.broadcastRoomState();
@@ -779,26 +798,32 @@ export class GameRoom extends DurableObject<WorkerEnv> {
           this.room.gameState = executeTrade(gs, offer);
         } else if (decision.action === 'counter') {
           const c = decision.counterOffer;
+          const botCounter: TradeOffer = {
+            ...c,
+            fromPlayerId: target.id,
+            toPlayerId: myPlayerId,
+            offerCash: c.requestCash,
+            offerPropertyIds: c.requestPropertyIds,
+            offerJailCards: c.requestJailCards,
+            requestCash: c.offerCash,
+            requestPropertyIds: c.offerPropertyIds,
+            requestJailCards: c.offerJailCards,
+          };
+          const logged = logTradeProposal(gs, botCounter, true);
           this.room.gameState = {
-            ...gs,
-            pendingTrade: {
-              ...c,
-              fromPlayerId: target.id,
-              toPlayerId: myPlayerId,
-              offerCash: c.requestCash,
-              offerPropertyIds: c.requestPropertyIds,
-              offerJailCards: c.requestJailCards,
-              requestCash: c.offerCash,
-              requestPropertyIds: c.offerPropertyIds,
-              requestJailCards: c.offerJailCards,
-            },
+            ...logged,
+            pendingTrade: botCounter,
           };
         } else {
-          this.sendError(ws, `${target.name} rejected — ${decision.reason.toLowerCase()}`);
+          this.room.gameState = logTradeRejection(gs, offer, decision.reason);
+          this.persist();
+          this.broadcastRoomState();
+          this.sendError(ws, `${target.name} rejected — ${decision.reason}`);
           return;
         }
       } else {
-        this.room.gameState = { ...gs, pendingTrade: offer };
+        const logged = logTradeProposal(gs, offer, false);
+        this.room.gameState = { ...logged, pendingTrade: offer };
       }
       this.persist();
       this.broadcastRoomState();

@@ -31,11 +31,13 @@ import {
 } from './components/Board';
 import { DeedModal } from './components/DeedModal';
 import { DiceThrowVector } from './components/Dice3D';
+import { MobileChatModal } from './components/MobileChatModal';
 import { OnlineLobby } from './components/OnlineLobby';
 import { PlayerHudCard } from './components/PlayerHudCard';
 import { PropertiesModal } from './components/PropertiesModal';
 import { SetupScreen } from './components/SetupScreen';
 import { TradeModal } from './components/TradeModal';
+import { TradeWatchBanner } from './components/TradeWatchBanner';
 import { JAIL_BAIL, ZAMBIA_BOARD, ZAMBIA_TOKENS, formatKwacha } from './data/zambiaBoard';
 import { runBotStep, shouldBotLeaveJail } from './engine/botAI';
 import {
@@ -56,6 +58,7 @@ import {
   executeTrade,
   getCardMovePlan,
   hasFullColorSet,
+  logTradeRejection,
   mortgageProperty,
   passAuction,
   payJailBail,
@@ -170,7 +173,6 @@ export function App() {
   const [lastSeenChatCount, setLastSeenChatCount] = useState(0);
   const [botsMuted, setBotsMuted] = useState(false);
   const desktopChatEndRef = useRef<HTMLDivElement | null>(null);
-  const popupChatEndRef = useRef<HTMLDivElement | null>(null);
   const prevLocalStateForChatRef = useRef<GameState | null>(null);
   const botChatTimersRef = useRef<number[]>([]);
 
@@ -624,14 +626,9 @@ export function App() {
   }, [isChatEnabled, isDesktop, showChatPopup, chatCount]);
 
   useEffect(() => {
-    if (!isChatEnabled) return;
-    if (isDesktop) {
-      desktopChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }
-    if (showChatPopup) {
-      popupChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-    }
-  }, [chatCount, isChatEnabled, isDesktop, showChatPopup]);
+    if (!isChatEnabled || !isDesktop) return;
+    desktopChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [chatCount, isChatEnabled, isDesktop]);
 
   const unreadChatCount = isChatEnabled ? Math.max(0, chatCount - lastSeenChatCount) : 0;
 
@@ -788,7 +785,8 @@ export function App() {
     lastNoticeSeqRef.current = notice.seq;
     setActiveNotice(notice);
 
-    const holdMs = Math.round(3200 / speedRef.current);
+    const baseHold = notice.kind === 'trade' ? 4500 : 3200;
+    const holdMs = Math.round(baseHold / speedRef.current);
     const timer = window.setTimeout(() => {
       setActiveNotice((cur) => (cur?.seq === notice.seq ? null : cur));
     }, holdMs);
@@ -2152,125 +2150,17 @@ export function App() {
 
       {/* ================= MOBILE TABLE CHAT POPUP MODAL ================= */}
       {showChatPopup && isChatEnabled && (
-        <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
-          onClick={() => setShowChatPopup(false)}
-        >
-          <div
-            className="w-full max-w-sm h-[72dvh] max-h-[460px] rounded-2xl bg-[#201610] border border-[#c87d44]/40 shadow-[0_24px_56px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden animate-sheet-rise"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="bg-[#18100b] border-b border-[#f5efe6]/10 px-4 py-3 flex items-center justify-between gap-2 shrink-0">
-              <span className="font-display font-semibold text-sm text-[#faf4ea] flex items-center gap-2">
-                <MessageCircle className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.7} />
-                Table chat
-              </span>
-              <div className="flex items-center gap-1.5">
-                {hasOfflineBots && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      soundManager.playUiTick();
-                      setBotsMuted((m) => !m);
-                    }}
-                    title={botsMuted ? 'Unmute bot chatter' : 'Mute bot chatter'}
-                    aria-label={botsMuted ? 'Unmute bot chatter' : 'Mute bot chatter'}
-                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
-                      botsMuted
-                        ? 'bg-[#381d17] border-[#b8463e]/45 text-[#f2a69e]'
-                        : 'bg-[#241912] border-[#f5efe6]/10 text-[#b8a999] hover:text-[#faf4ea]'
-                    }`}
-                  >
-                    {botsMuted ? (
-                      <VolumeX className="w-3 h-3" strokeWidth={1.8} />
-                    ) : (
-                      <Volume2 className="w-3 h-3" strokeWidth={1.8} />
-                    )}
-                    <span>{botsMuted ? 'Muted' : 'Mute bots'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowChatPopup(false)}
-                  className="p-1 text-[#a69584] hover:text-[#f5efe6] hover:bg-[#f5efe6]/10 rounded-lg cursor-pointer"
-                  aria-label="Close chat"
-                >
-                  <X className="w-4.5 h-4.5" strokeWidth={1.6} />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-3 space-y-2">
-              {chatMessages.length === 0 ? (
-                <p className="text-xs text-[#7c6d5f] py-8 text-center">
-                  Send a quick reaction or message to the table
-                </p>
-              ) : (
-                chatMessages.map((m) => (
-                  <div
-                    key={m.id}
-                    className="px-3 py-2 rounded-lg bg-[#160f0a] border border-[#f5efe6]/8 text-xs space-y-0.5"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: m.senderColor }}
-                      />
-                      <span className="font-medium text-[#e8d9c8]">{m.senderName}</span>
-                    </div>
-                    <p
-                      className={`break-words ${
-                        m.isReaction ? 'text-[#f2cfa0] font-medium' : 'text-[#cfc0b0]'
-                      }`}
-                    >
-                      {m.text}
-                    </p>
-                  </div>
-                ))
-              )}
-              <div ref={popupChatEndRef} />
-            </div>
-
-            <div className="p-3 border-t border-[#f5efe6]/10 bg-[#18100b] space-y-2 shrink-0">
-              <div className="flex flex-wrap gap-1.5">
-                {QUICK_REACTIONS.map((phrase) => (
-                  <button
-                    key={phrase}
-                    type="button"
-                    onClick={() => handleSendChat(phrase, true)}
-                    className="px-2 py-1 rounded-md bg-[#241912] hover:bg-[#312218] border border-[#f5efe6]/10 text-[11px] text-[#e6be8a] cursor-pointer transition-colors"
-                  >
-                    {phrase}
-                  </button>
-                ))}
-              </div>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleSendChat(chatDraft, false);
-                }}
-                className="flex items-center gap-1.5"
-              >
-                <input
-                  type="text"
-                  value={chatDraft}
-                  onChange={(e) => setChatDraft(e.target.value)}
-                  maxLength={140}
-                  placeholder="Say something..."
-                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#120c08] border border-[#f5efe6]/12 text-xs text-[#faf4ea] placeholder-[#7c6d5f] focus:outline-none focus:border-[#d98a4e]"
-                />
-                <button
-                  type="submit"
-                  disabled={!chatDraft.trim()}
-                  className="w-8 h-8 rounded-lg bg-[#c47438] hover:bg-[#d48244] disabled:opacity-35 text-[#170f0a] flex items-center justify-center cursor-pointer transition-colors shrink-0"
-                  aria-label="Send message"
-                >
-                  <Send className="w-3.5 h-3.5" strokeWidth={1.8} />
-                </button>
-              </form>
-            </div>
-          </div>
-        </div>
+        <MobileChatModal
+          messages={chatMessages}
+          draft={chatDraft}
+          onDraftChange={setChatDraft}
+          onSend={handleSendChat}
+          quickReactions={QUICK_REACTIONS}
+          hasOfflineBots={hasOfflineBots}
+          botsMuted={botsMuted}
+          onToggleMuteBots={() => setBotsMuted((m) => !m)}
+          onClose={() => setShowChatPopup(false)}
+        />
       )}
 
       {/* ================= COLLAPSIBLE MATCH LOG DRAWER ================= */}
@@ -2690,6 +2580,9 @@ export function App() {
             setIsPickingTradePartner(true);
           }}
           onExecuteTrade={(offer) => setGameState((prev) => (prev ? executeTrade(prev, offer) : prev))}
+          onLogBotRejection={(offer, reason) =>
+            setGameState((prev) => (prev ? logTradeRejection(prev, offer, reason) : prev))
+          }
           onSendOnlineProposal={(offer) => online.send({ type: 'PROPOSE_TRADE', offer })}
         />
       )}
@@ -2719,16 +2612,20 @@ export function App() {
           />
         )}
 
-      {/* Online waiting pill when you proposed a trade and the other player is deciding */}
+      {/* Live Trade Watch banner: visible to proposer, 3rd-party players & spectators in online matches */}
       {isOnlinePlaying &&
         gameState.pendingTrade &&
-        gameState.pendingTrade.fromPlayerId === localPlayerId && (
-          <div className="fixed top-3 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-xl bg-[#1b130e]/95 border border-[#d98a4e]/55 text-xs text-[#f5efe6] shadow-lg animate-sheet-rise">
-            Waiting for{' '}
-            {gameState.players.find((p) => p.id === gameState.pendingTrade?.toPlayerId)?.name ??
-              'player'}{' '}
-            to respond to trade
-          </div>
+        gameState.pendingTrade.toPlayerId !== localPlayerId && (
+          <TradeWatchBanner
+            state={gameState}
+            offer={gameState.pendingTrade}
+            isProposer={gameState.pendingTrade.fromPlayerId === localPlayerId}
+            onCancelTrade={
+              gameState.pendingTrade.fromPlayerId === localPlayerId
+                ? () => online.send({ type: 'CANCEL_TRADE' })
+                : undefined
+            }
+          />
         )}
     </div>
   );

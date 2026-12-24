@@ -19,6 +19,7 @@ import {
   getCurrentPlayer,
   getPlayerById,
   hasFullColorSet,
+  logTradeProposal,
   mortgageProperty,
   passAuction,
   payJailBail,
@@ -202,54 +203,408 @@ export function shouldBotLeaveJail(state: GameState, bot: Player): 'card' | 'bai
   return 'stay';
 }
 
+const ALL_COLOR_GROUPS: readonly ColorGroup[] = [
+  'brown',
+  'lightblue',
+  'pink',
+  'orange',
+  'red',
+  'yellow',
+  'green',
+  'darkblue',
+] as const;
+
+const COLOR_GROUP_NAME: Record<ColorGroup, string> = {
+  brown: 'Brown',
+  lightblue: 'Light Blue',
+  pink: 'Pink',
+  orange: 'Orange',
+  red: 'Red',
+  yellow: 'Yellow',
+  green: 'Green',
+  darkblue: 'Dark Blue',
+};
+
 export type BotTradeDecision =
   | { action: 'accept' }
   | { action: 'counter'; counterOffer: TradeOffer; reason: string }
   | { action: 'reject'; reason: string };
 
-/**
- * Evaluates whether a bot should accept an incoming TradeOffer.
- */
-export function shouldBotAcceptTrade(state: GameState, offer: TradeOffer): boolean {
-  const bot = getPlayerById(state, offer.toPlayerId);
-  const diff = getBotDifficulty(bot);
-  const botId = offer.toPlayerId;
+interface PostTradeAnalysis {
+  botMonopoliesBefore: ColorGroup[];
+  botMonopoliesAfter: ColorGroup[];
+  botBrokenMonopolies: ColorGroup[];
+  botGainedMonopolies: ColorGroup[];
+  rivalMonopoliesBefore: ColorGroup[];
+  rivalMonopoliesAfter: ColorGroup[];
+  rivalGainedMonopolies: ColorGroup[];
+  bestBotGainROI: number;
+  bestRivalGainROI: number;
+  maxBotBrokenROI: number;
+  rivalPostCash: number;
+  botPostCash: number;
+  rivalCanBuildImmediately: boolean;
+  rivalBuildThreatGroup: ColorGroup | null;
+  rivalIsLeader: boolean;
+  isPureCashBuyout: boolean;
+  botIsDesperate: boolean;
+  givesStrategicPiece: boolean;
+}
 
-  let incomingValue = offer.offerCash + offer.offerJailCards * (diff === 'hard' ? 500 : 450);
+function getCompletedGroupsFromOwners(
+  owners: Record<number, string | null>,
+  playerId: string,
+): ColorGroup[] {
+  const completed: ColorGroup[] = [];
+  for (const group of ALL_COLOR_GROUPS) {
+    const ids = getGroupSpaceIds(group);
+    if (ids.length > 0 && ids.every((id) => owners[id] === playerId)) {
+      completed.push(group);
+    }
+  }
+  return completed;
+}
+
+function getGroupBaseTotal(group: ColorGroup): number {
+  return getGroupSpaceIds(group).reduce((sum, id) => sum + (ZAMBIA_BOARD[id]?.price ?? 0), 0);
+}
+
+function estimatePlayerStrength(state: GameState, playerId: string): number {
+  const player = getPlayerById(state, playerId);
+  if (!player || player.bankrupt) return 0;
+
+  let score = player.cash;
+  const completedGroups = new Set<ColorGroup>();
+
+  for (const sp of ZAMBIA_BOARD) {
+    const prop = state.properties[sp.id];
+    if (!prop || prop.ownerId !== playerId) continue;
+    const base = sp.price ?? 0;
+    score += prop.mortgaged ? Math.round(base * 0.5) : base;
+    if (prop.houses > 0 && sp.houseCost) {
+      score += prop.houses * sp.houseCost;
+    }
+    if (sp.colorGroup && hasFullColorSet(state, playerId, sp.colorGroup)) {
+      completedGroups.add(sp.colorGroup);
+    }
+  }
+
+  for (const g of completedGroups) {
+    score += Math.round(2500 * COLOR_GROUP_ROI[g]);
+  }
+  return score;
+}
+
+function analyzeTradeImpact(state: GameState, offer: TradeOffer): PostTradeAnalysis {
+  const bot = getPlayerById(state, offer.toPlayerId)!;
+  const rival = getPlayerById(state, offer.fromPlayerId)!;
+
+  const ownersBefore: Record<number, string | null> = {};
+  const ownersAfter: Record<number, string | null> = {};
+  for (const sp of ZAMBIA_BOARD) {
+    const owner = state.properties[sp.id]?.ownerId ?? null;
+    ownersBefore[sp.id] = owner;
+    ownersAfter[sp.id] = owner;
+  }
+
   for (const id of offer.offerPropertyIds) {
-    const prop = state.properties[id];
-    const val = evaluatePropertyValue(state, botId, id, 'acquire');
-    incomingValue += prop?.mortgaged ? Math.round(val * 0.58) : val;
+    ownersAfter[id] = bot.id;
   }
-
-  let outgoingValue = offer.requestCash + offer.requestJailCards * 500;
   for (const id of offer.requestPropertyIds) {
-    const prop = state.properties[id];
-    const val = evaluatePropertyValue(state, botId, id, 'give', offer.fromPlayerId);
-    outgoingValue += prop?.mortgaged ? Math.round(val * 0.65) : val;
+    ownersAfter[id] = rival.id;
   }
 
-  const baseThreshold = diff === 'easy' ? 0.82 : diff === 'hard' ? 1.04 : 0.95;
-  const threshold = Math.max(0.75, baseThreshold + getPersonalityTraits(bot).tradeThresholdDelta);
-  return incomingValue >= outgoingValue * threshold && (incomingValue > 0 || outgoingValue === 0);
+  const botMonopoliesBefore = getCompletedGroupsFromOwners(ownersBefore, bot.id);
+  const botMonopoliesAfter = getCompletedGroupsFromOwners(ownersAfter, bot.id);
+  const botBrokenMonopolies = botMonopoliesBefore.filter((g) => !botMonopoliesAfter.includes(g));
+  const botGainedMonopolies = botMonopoliesAfter.filter((g) => !botMonopoliesBefore.includes(g));
+
+  const rivalMonopoliesBefore = getCompletedGroupsFromOwners(ownersBefore, rival.id);
+  const rivalMonopoliesAfter = getCompletedGroupsFromOwners(ownersAfter, rival.id);
+  const rivalGainedMonopolies = rivalMonopoliesAfter.filter(
+    (g) => !rivalMonopoliesBefore.includes(g),
+  );
+
+  const bestBotGainROI = botGainedMonopolies.reduce(
+    (max, g) => Math.max(max, COLOR_GROUP_ROI[g]),
+    0,
+  );
+  const bestRivalGainROI = rivalGainedMonopolies.reduce(
+    (max, g) => Math.max(max, COLOR_GROUP_ROI[g]),
+    0,
+  );
+  const maxBotBrokenROI = botBrokenMonopolies.reduce(
+    (max, g) => Math.max(max, COLOR_GROUP_ROI[g]),
+    0,
+  );
+
+  const rivalPostCash = rival.cash - offer.offerCash + offer.requestCash;
+  const botPostCash = bot.cash - offer.requestCash + offer.offerCash;
+
+  let rivalCanBuildImmediately = false;
+  let rivalBuildThreatGroup: ColorGroup | null = null;
+  for (const g of rivalGainedMonopolies) {
+    const ids = getGroupSpaceIds(g);
+    const houseCost = ZAMBIA_BOARD[ids[0]]?.houseCost ?? 1000;
+    // Enough cash left after trade to drop 2+ houses across the entire newly acquired set
+    if (rivalPostCash >= houseCost * ids.length * 2) {
+      rivalCanBuildImmediately = true;
+      if (!rivalBuildThreatGroup || COLOR_GROUP_ROI[g] > COLOR_GROUP_ROI[rivalBuildThreatGroup]) {
+        rivalBuildThreatGroup = g;
+      }
+    }
+  }
+
+  const activePlayers = state.players.filter((p) => !p.bankrupt);
+  const strengths = activePlayers.map((p) => ({
+    id: p.id,
+    score: estimatePlayerStrength(state, p.id),
+  }));
+  const maxScore = Math.max(...strengths.map((s) => s.score));
+  const rivalScore = strengths.find((s) => s.id === rival.id)?.score ?? 0;
+  const botScore = strengths.find((s) => s.id === bot.id)?.score ?? 0;
+
+  const rivalIsLeader =
+    (rivalScore === maxScore && rivalScore >= botScore * 1.15) ||
+    (rivalMonopoliesBefore.length > botMonopoliesBefore.length && rivalMonopoliesBefore.length > 0);
+
+  const isPureCashBuyout =
+    offer.offerPropertyIds.length === 0 &&
+    offer.offerJailCards === 0 &&
+    offer.requestPropertyIds.length > 0;
+
+  const botIsDesperate = bot.cash < 1000;
+
+  // Check if bot is giving away a blocking deed or a 2+ owned group piece
+  let givesStrategicPiece = false;
+  for (const id of offer.requestPropertyIds) {
+    const sp = ZAMBIA_BOARD[id];
+    if (sp.type === 'airport') {
+      const botAirports = AIRPORT_IDS.filter((aid) => ownersBefore[aid] === bot.id).length;
+      if (botAirports >= 2) givesStrategicPiece = true;
+    } else if (sp.colorGroup) {
+      const ids = getGroupSpaceIds(sp.colorGroup);
+      const botOwnedBefore = ids.filter((gid) => ownersBefore[gid] === bot.id).length;
+      const rivalOwnedAfter = ids.filter((gid) => ownersAfter[gid] === rival.id).length;
+      if (botOwnedBefore >= 2 || rivalOwnedAfter >= ids.length - 1) {
+        givesStrategicPiece = true;
+      }
+    }
+  }
+
+  return {
+    botMonopoliesBefore,
+    botMonopoliesAfter,
+    botBrokenMonopolies,
+    botGainedMonopolies,
+    rivalMonopoliesBefore,
+    rivalMonopoliesAfter,
+    rivalGainedMonopolies,
+    bestBotGainROI,
+    bestRivalGainROI,
+    maxBotBrokenROI,
+    rivalPostCash,
+    botPostCash,
+    rivalCanBuildImmediately,
+    rivalBuildThreatGroup,
+    rivalIsLeader,
+    isPureCashBuyout,
+    botIsDesperate,
+    givesStrategicPiece,
+  };
 }
 
 /**
- * Evaluates an incoming trade offer for a bot and returns Accept, Counter (with a concrete
- * adjusted TradeOffer), or Reject.
+ * Finds a tradable property owned by `rival` that would complete one of `bot`'s color sets
+ * (preferring highest ROI and avoiding groups where rival already has houses).
+ */
+function findMonopolyCompletingDeedFromRival(
+  state: GameState,
+  botId: string,
+  rivalId: string,
+  alreadyOfferedIds: number[],
+  requestedPropertyIds: number[],
+): { spaceId: number; group: ColorGroup } | null {
+  const excludedGroups = new Set<ColorGroup>(
+    requestedPropertyIds
+      .map((id) => ZAMBIA_BOARD[id]?.colorGroup)
+      .filter((g): g is ColorGroup => Boolean(g)),
+  );
+  const candidates: Array<{ spaceId: number; group: ColorGroup; roi: number }> = [];
+
+  for (const group of ALL_COLOR_GROUPS) {
+    if (excludedGroups.has(group)) continue;
+    const ids = getGroupSpaceIds(group);
+    const botOwned = ids.filter((id) => state.properties[id]?.ownerId === botId).length;
+    if (botOwned !== ids.length - 1) continue;
+
+    const missingId = ids.find((id) => state.properties[id]?.ownerId !== botId);
+    if (missingId === undefined) continue;
+    if (alreadyOfferedIds.includes(missingId)) continue;
+    if (!isPropertyTradable(state, missingId, rivalId)) continue;
+
+    candidates.push({ spaceId: missingId, group, roi: COLOR_GROUP_ROI[group] });
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.roi - a.roi);
+  return { spaceId: candidates[0].spaceId, group: candidates[0].group };
+}
+
+/**
+ * Evaluates whether a bot should accept an incoming TradeOffer.
+ * Uses the exact same strategic engine as evaluateBotTradeResponse so local, online,
+ * and bot-to-bot trades follow identical rules.
+ */
+export function shouldBotAcceptTrade(state: GameState, offer: TradeOffer): boolean {
+  return evaluateBotTradeResponse(state, offer).action === 'accept';
+}
+
+/**
+ * Evaluates an incoming trade offer for a bot using full post-trade board simulation
+ * and returns Accept, Counter (with a concrete adjusted TradeOffer), or Reject with a clear reason.
  */
 export function evaluateBotTradeResponse(state: GameState, offer: TradeOffer): BotTradeDecision {
   const bot = getPlayerById(state, offer.toPlayerId);
   const human = getPlayerById(state, offer.fromPlayerId);
-  if (!bot || !human) return { action: 'reject', reason: 'Trade is no longer valid' };
+  if (!bot || !human || bot.bankrupt || human.bankrupt) {
+    return { action: 'reject', reason: 'Trade is no longer valid' };
+  }
+
+  if (offer.requestCash > bot.cash) {
+    return { action: 'reject', reason: 'Not enough cash to cover that request' };
+  }
 
   const diff = getBotDifficulty(bot);
+  const traits = getPersonalityTraits(bot);
+  const impact = analyzeTradeImpact(state, offer);
 
+  const pickHighestRoiGroup = (groups: ColorGroup[]): ColorGroup =>
+    groups.reduce((best, g) => (COLOR_GROUP_ROI[g] > COLOR_GROUP_ROI[best] ? g : best), groups[0]);
+
+  // ── 1. HARD STRATEGIC VETO: Breaking bot's own completed color set ───────────────
+  if (impact.botBrokenMonopolies.length > 0) {
+    const brokenGroup = pickHighestRoiGroup(impact.botBrokenMonopolies);
+    const brokenName = COLOR_GROUP_NAME[brokenGroup];
+    const brokenIds = getGroupSpaceIds(brokenGroup);
+    const askingWholeSet = brokenIds.every((id) => offer.requestPropertyIds.includes(id));
+
+    if (diff === 'hard') {
+      // Hard NEVER breaks its own color set unless it directly gains a strictly stronger monopoly
+      const upgradesMonopoly =
+        impact.botGainedMonopolies.length > 0 &&
+        impact.bestBotGainROI >= impact.maxBotBrokenROI + 0.08 &&
+        impact.bestBotGainROI >= impact.bestRivalGainROI;
+
+      if (!upgradesMonopoly) {
+        return {
+          action: 'reject',
+          reason: askingWholeSet
+            ? `Not selling my ${brokenName} color set`
+            : `Won't break my ${brokenName} color set`,
+        };
+      }
+    }
+  }
+
+  // ── 2. HARD / MEDIUM STRATEGIC VETO: Handing rival a monopoly without getting one ─
+  if (impact.rivalGainedMonopolies.length > 0 && impact.botGainedMonopolies.length === 0) {
+    const rivalGroup = pickHighestRoiGroup(impact.rivalGainedMonopolies);
+    const rivalGroupName = COLOR_GROUP_NAME[rivalGroup];
+
+    if (diff === 'hard') {
+      // Try a smart monopoly-for-monopoly counter-offer if the human holds our missing piece
+      const needed = findMonopolyCompletingDeedFromRival(
+        state,
+        bot.id,
+        human.id,
+        offer.offerPropertyIds,
+        offer.requestPropertyIds,
+      );
+      if (needed && COLOR_GROUP_ROI[needed.group] + 0.12 >= COLOR_GROUP_ROI[rivalGroup]) {
+        const rivalGroupTotal = getGroupBaseTotal(rivalGroup);
+        const botGroupTotal = getGroupBaseTotal(needed.group);
+        const roiDiff = COLOR_GROUP_ROI[rivalGroup] - COLOR_GROUP_ROI[needed.group];
+        let counterOfferCash = offer.offerCash;
+        let counterRequestCash = offer.requestCash;
+
+        // Balance value if rival is getting a stronger set
+        const extraAsk = Math.max(
+          0,
+          Math.ceil(((rivalGroupTotal - botGroupTotal) * 0.6 + Math.max(0, roiDiff) * 3500) / 100) *
+            100,
+        );
+        if (extraAsk > 0 && human.cash >= extraAsk) {
+          counterOfferCash = Math.max(counterOfferCash, extraAsk);
+          counterRequestCash = 0;
+        }
+
+        const candidateCounter: TradeOffer = {
+          ...offer,
+          id: `counter-${Date.now()}`,
+          offerPropertyIds: [...offer.offerPropertyIds, needed.spaceId],
+          offerCash: Math.min(human.cash, counterOfferCash),
+          requestCash: counterRequestCash,
+        };
+
+        // Only propose the counter if the bot itself would accept it!
+        if (
+          analyzeTradeImpact(state, candidateCounter).botBrokenMonopolies.length === 0 &&
+          evaluateBotTradeResponse(state, candidateCounter).action === 'accept'
+        ) {
+          return {
+            action: 'counter',
+            counterOffer: candidateCounter,
+            reason: `Need ${ZAMBIA_BOARD[needed.spaceId].shortName} to complete my ${COLOR_GROUP_NAME[needed.group]} set`,
+          };
+        }
+      }
+
+      return {
+        action: 'reject',
+        reason: impact.rivalIsLeader
+          ? `Not feeding the table leader the ${rivalGroupName} monopoly`
+          : `Not handing you the ${rivalGroupName} monopoly without a color set in return`,
+      };
+    }
+
+    if (diff === 'medium') {
+      // Medium tries a smart monopoly-for-monopoly counter first when available
+      const needed = findMonopolyCompletingDeedFromRival(
+        state,
+        bot.id,
+        human.id,
+        offer.offerPropertyIds,
+        offer.requestPropertyIds,
+      );
+      if (needed && !offer.offerPropertyIds.includes(needed.spaceId)) {
+        const candidateCounter: TradeOffer = {
+          ...offer,
+          id: `counter-${Date.now()}`,
+          offerPropertyIds: [...offer.offerPropertyIds, needed.spaceId],
+          requestCash: 0,
+        };
+        return {
+          action: 'counter',
+          counterOffer: candidateCounter,
+          reason: `Want ${ZAMBIA_BOARD[needed.spaceId].shortName} in return for ${rivalGroupName}`,
+        };
+      }
+    }
+  }
+
+  // ── 3. Compute holistic incoming & outgoing values (with post-trade strategic surcharges)
   let incomingValue = offer.offerCash + offer.offerJailCards * (diff === 'hard' ? 500 : 450);
   for (const id of offer.offerPropertyIds) {
     const prop = state.properties[id];
     const val = evaluatePropertyValue(state, bot.id, id, 'acquire');
     incomingValue += prop?.mortgaged ? Math.round(val * 0.58) : val;
+  }
+  // Bonus for any full monopoly the bot actually completes in this trade
+  for (const g of impact.botGainedMonopolies) {
+    const groupBase = getGroupBaseTotal(g);
+    const bonusMult = diff === 'hard' ? 0.85 : diff === 'medium' ? 0.65 : 0.35;
+    incomingValue += Math.round(groupBase * bonusMult * COLOR_GROUP_ROI[g]);
   }
 
   let outgoingValue = offer.requestCash + offer.requestJailCards * 500;
@@ -259,22 +614,112 @@ export function evaluateBotTradeResponse(state: GameState, offer: TradeOffer): B
     outgoingValue += prop?.mortgaged ? Math.round(val * 0.65) : val;
   }
 
-  if (offer.requestCash > bot.cash) {
-    return { action: 'reject', reason: 'Not enough cash to cover that request' };
+  let primaryRejectReason = 'Offer is too low to make a deal';
+
+  // Penalty for breaking bot's own completed color set (Medium / Easy; Hard already vetoed above unless upgrading)
+  if (impact.botBrokenMonopolies.length > 0) {
+    const brokenGroup = pickHighestRoiGroup(impact.botBrokenMonopolies);
+    for (const g of impact.botBrokenMonopolies) {
+      const groupBase = getGroupBaseTotal(g);
+      const breakMult = diff === 'hard' ? 1.5 : diff === 'medium' ? 1.45 : 0.75;
+      outgoingValue += Math.round(groupBase * breakMult * COLOR_GROUP_ROI[g]);
+    }
+    primaryRejectReason = `Won't break up my ${COLOR_GROUP_NAME[brokenGroup]} set for that`;
   }
 
-  const baseAcceptThreshold = diff === 'easy' ? 0.82 : diff === 'hard' ? 1.04 : 0.95;
-  const acceptThreshold = Math.max(0.75, baseAcceptThreshold + getPersonalityTraits(bot).tradeThresholdDelta);
+  // Penalty for handing rival a monopoly (catches 1-, 2-, and 3-property transfers atomically!)
+  if (impact.rivalGainedMonopolies.length > 0) {
+    const rivalGroup = pickHighestRoiGroup(impact.rivalGainedMonopolies);
+    const rivalGroupName = COLOR_GROUP_NAME[rivalGroup];
+    for (const g of impact.rivalGainedMonopolies) {
+      const groupBase = getGroupBaseTotal(g);
+      const grantMult =
+        impact.botGainedMonopolies.length === 0
+          ? diff === 'hard'
+            ? 1.75
+            : diff === 'medium'
+              ? 1.25
+              : 0.45
+          : diff === 'hard'
+            ? 0.55
+            : diff === 'medium'
+              ? 0.4
+              : 0.2;
+      outgoingValue += Math.round(groupBase * grantMult * COLOR_GROUP_ROI[g]);
+    }
+    primaryRejectReason = `Too risky to hand you the ${rivalGroupName} monopoly`;
+
+    // ROI mismatch check on mutual monopoly swaps
+    if (impact.botGainedMonopolies.length > 0) {
+      const botGroup = pickHighestRoiGroup(impact.botGainedMonopolies);
+      const roiGap = impact.bestRivalGainROI - impact.bestBotGainROI;
+      if (diff === 'hard' && roiGap > 0.1) {
+        outgoingValue += Math.round(getGroupBaseTotal(rivalGroup) * roiGap * 2.2);
+        primaryRejectReason = `${rivalGroupName} is worth far more than ${COLOR_GROUP_NAME[botGroup]}`;
+      } else if (diff === 'medium' && roiGap > 0.16) {
+        outgoingValue += Math.round(getGroupBaseTotal(rivalGroup) * roiGap * 1.3);
+        primaryRejectReason = `${rivalGroupName} is stronger than ${COLOR_GROUP_NAME[botGroup]}`;
+      }
+    }
+
+    // Leader-awareness surcharge (don't feed the table leader a strong monopoly)
+    if (impact.rivalIsLeader && (diff === 'hard' || diff === 'medium')) {
+      const leaderFactor = diff === 'hard' ? 0.35 : 0.2;
+      outgoingValue += Math.round(getGroupBaseTotal(rivalGroup) * leaderFactor);
+      if (diff === 'hard' && impact.bestRivalGainROI >= impact.bestBotGainROI) {
+        primaryRejectReason = `Not feeding the table leader the ${rivalGroupName} monopoly`;
+      }
+    }
+
+    // Post-trade immediate house-building threat surcharge (Hard & Medium)
+    if (impact.rivalCanBuildImmediately && impact.rivalBuildThreatGroup) {
+      const threatGroup = impact.rivalBuildThreatGroup;
+      const ids = getGroupSpaceIds(threatGroup);
+      const houseCost = ZAMBIA_BOARD[ids[0]]?.houseCost ?? 1000;
+      const buildThreatSurcharge =
+        diff === 'hard'
+          ? Math.round(houseCost * ids.length * 1.2)
+          : diff === 'medium'
+            ? Math.round(houseCost * ids.length * 0.6)
+            : 0;
+      if (buildThreatSurcharge > 0) {
+        outgoingValue += buildThreatSurcharge;
+        if (diff === 'hard') {
+          primaryRejectReason = `You'd have too much cash left to build on ${COLOR_GROUP_NAME[threatGroup]}`;
+        }
+      }
+    }
+  }
+
+  // Pure cash buyout reluctance on Hard (and mild on Medium) for strategic/blocking properties
+  if (impact.isPureCashBuyout && !impact.botIsDesperate && impact.givesStrategicPiece) {
+    if (diff === 'hard') {
+      outgoingValue = Math.round(outgoingValue * 1.45);
+      if (primaryRejectReason === 'Offer is too low to make a deal') {
+        primaryRejectReason = 'Not selling key properties for cash alone';
+      }
+    } else if (diff === 'medium') {
+      outgoingValue = Math.round(outgoingValue * 1.18);
+    }
+  }
+
+  // Difficulty-clamped acceptance thresholds (personalities stay distinct without making Hard soft)
+  const baseAcceptThreshold = diff === 'easy' ? 0.85 : diff === 'hard' ? 1.1 : 1.0;
+  const minThreshold = diff === 'hard' ? 1.05 : diff === 'medium' ? 0.96 : 0.78;
+  const acceptThreshold = Math.max(minThreshold, baseAcceptThreshold + traits.tradeThresholdDelta);
+
   if (incomingValue >= outgoingValue * acceptThreshold && (incomingValue > 0 || outgoingValue === 0)) {
     return { action: 'accept' };
   }
 
   // Easy bots rarely counter aggressively — if far below 55%, they simply decline
   if (diff === 'easy' && incomingValue < outgoingValue * 0.55) {
-    return { action: 'reject', reason: 'Offer is too low' };
+    return { action: 'reject', reason: primaryRejectReason };
   }
 
-  const targetMarkup = diff === 'hard' ? 1.08 : diff === 'medium' ? 1.02 : 0.92;
+  // On Hard, don't generate silly cash-only counter-offers for pure cash buyouts of strategic pieces
+  // if the human has a tradable deed we'd rather swap for, or if the gap is massive
+  const targetMarkup = diff === 'hard' ? 1.14 : diff === 'medium' ? 1.04 : 0.92;
   const desiredIncoming = Math.ceil((outgoingValue * targetMarkup) / 100) * 100;
   const gap = Math.max(100, desiredIncoming - incomingValue);
 
@@ -287,16 +732,38 @@ export function evaluateBotTradeResponse(state: GameState, offer: TradeOffer): B
   }
 
   let nextOfferCash = offer.offerCash;
+  const nextOfferProps = [...offer.offerPropertyIds];
+
+  // If Hard/Medium bot is asked for strategic pieces for pure cash, try pulling a useful deed first
+  if (
+    remainingGap > 0 &&
+    (diff === 'hard' || diff === 'medium') &&
+    impact.isPureCashBuyout &&
+    impact.givesStrategicPiece
+  ) {
+    const needed = findMonopolyCompletingDeedFromRival(
+      state,
+      bot.id,
+      human.id,
+      nextOfferProps,
+      offer.requestPropertyIds,
+    );
+    if (needed) {
+      const pickVal = evaluatePropertyValue(state, bot.id, needed.spaceId, 'acquire');
+      nextOfferProps.push(needed.spaceId);
+      remainingGap = Math.max(0, remainingGap - pickVal);
+    }
+  }
+
   if (remainingGap > 0) {
     const extraNeeded = Math.ceil(remainingGap / 100) * 100;
     const maxExtra = Math.max(0, Math.floor((human.cash - nextOfferCash) / 100) * 100);
-    if (extraNeeded <= maxExtra && extraNeeded <= Math.max(outgoingValue * 1.25, 3000)) {
+    if (extraNeeded <= maxExtra && extraNeeded <= Math.max(outgoingValue * 1.25, 3500)) {
       nextOfferCash += extraNeeded;
       remainingGap = 0;
     }
   }
 
-  const nextOfferProps = [...offer.offerPropertyIds];
   if (remainingGap > 0) {
     const candidateDeeds = ZAMBIA_BOARD.filter(
       (sp) => isPropertyTradable(state, sp.id, human.id) && !nextOfferProps.includes(sp.id),
@@ -342,7 +809,7 @@ export function evaluateBotTradeResponse(state: GameState, offer: TradeOffer): B
 
   return {
     action: 'reject',
-    reason: 'Offer is too low to make a deal',
+    reason: primaryRejectReason,
   };
 }
 
@@ -649,9 +1116,10 @@ export function runBotStep(state: GameState): GameState | null {
         [player.id]: state.turnNumber,
       };
       if (target && !target.isBot) {
-        // Present to Human player via the minimal two-card TradeModal!
+        // Present to Human player via the minimal two-card TradeModal and record in the match log
+        const logged = logTradeProposal(state, proactiveOffer, false);
         return {
-          ...state,
+          ...logged,
           pendingTrade: proactiveOffer,
           lastBotTradeTurnByPlayer: updatedCooldowns,
         };

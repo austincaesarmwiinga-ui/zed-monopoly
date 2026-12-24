@@ -5,13 +5,18 @@ import {
   buildHouse,
   buyCurrentProperty,
   calculateRent,
+  cancelPendingTrade,
   createInitialGameState,
   declareBankruptcy,
+  dismissPendingTrade,
   endTurn,
+  executeTrade,
   getCardMovePlan,
   getColorGroupHouseTotal,
   getNextBuildableSpaceInGroup,
   getNextSellableSpaceInGroup,
+  logTradeProposal,
+  logTradeRejection,
   mortgageProperty,
   passAuction,
   payPendingDebt,
@@ -377,5 +382,161 @@ describe('Zambia Monopoly Engine', () => {
     const migrated = ensureBotPersonalities(legacy);
     expect(migrated.players.every((p) => Boolean(p.botPersonality))).toBe(true);
     expect(Array.isArray(migrated.chat)).toBe(true);
+  });
+
+  it('prevents Hard AI from selling a full color set or handing over a monopoly for cash', () => {
+    const state = createInitialGameState(
+      [
+        { name: 'Chanda', isBot: false, tokenId: 'eagle' },
+        { name: 'HardBot', isBot: true, botDifficulty: 'hard', botPersonality: 'diplomat', tokenId: 'copper' },
+      ],
+      DEFAULT_RULES,
+    );
+
+    // Give HardBot the entire Orange color set (16, 18, 19)
+    state.properties[16] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[18] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[19] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.players[0].cash = 50000;
+
+    // 1. Asking to buy the entire Orange color set for massive cash -> Hard REJECTS
+    const wholeSetDecision = evaluateBotTradeResponse(state, {
+      id: 't-whole-set',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'p-2',
+      offerCash: 20000,
+      offerPropertyIds: [],
+      offerJailCards: 0,
+      requestCash: 0,
+      requestPropertyIds: [16, 18, 19],
+      requestJailCards: 0,
+    });
+    expect(wholeSetDecision.action).toBe('reject');
+    if (wholeSetDecision.action === 'reject') {
+      expect(wholeSetDecision.reason.toLowerCase()).toContain('orange');
+    }
+
+    // 2. Asking for just 1 card out of HardBot's completed Orange set -> Hard REJECTS
+    const breakSetDecision = evaluateBotTradeResponse(state, {
+      id: 't-break-set',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'p-2',
+      offerCash: 10000,
+      offerPropertyIds: [],
+      offerJailCards: 0,
+      requestCash: 0,
+      requestPropertyIds: [16],
+      requestJailCards: 0,
+    });
+    expect(breakSetDecision.action).toBe('reject');
+
+    // 3. Human owns 1 Red (21), HardBot owns 2 Reds (23, 24). Human asks for both Reds at once!
+    state.properties[21] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+    state.properties[23] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[24] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    const multiCardMonopolyDecision = evaluateBotTradeResponse(state, {
+      id: 't-multi-red',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'p-2',
+      offerCash: 15000,
+      offerPropertyIds: [],
+      offerJailCards: 0,
+      requestCash: 0,
+      requestPropertyIds: [23, 24],
+      requestJailCards: 0,
+    });
+    expect(multiCardMonopolyDecision.action).toBe('reject');
+    if (multiCardMonopolyDecision.action === 'reject') {
+      expect(multiCardMonopolyDecision.reason.toLowerCase()).toContain('red');
+    }
+  });
+
+  it('Hard AI smart-counters for a monopoly piece when human asks for a monopoly piece', () => {
+    const state = createInitialGameState(
+      [
+        { name: 'Chanda', isBot: false, tokenId: 'eagle' },
+        { name: 'HardBot', isBot: true, botDifficulty: 'hard', botPersonality: 'accountant', tokenId: 'copper' },
+      ],
+      DEFAULT_RULES,
+    );
+
+    // Human owns 2 Reds (21, 23), HardBot owns the 3rd Red (24)
+    state.properties[21] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+    state.properties[23] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+    state.properties[24] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+
+    // HardBot owns 2 Oranges (16, 18), Human owns the 3rd Orange (19)
+    state.properties[16] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[18] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[19] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+
+    // Keep human cash low enough that they can't immediately spam 2+ houses on Red
+    state.players[0].cash = 2000;
+
+    // Human offers only cash for HardBot's Red (24) -> HardBot smart-counters requesting Orange (19)!
+    const decision = evaluateBotTradeResponse(state, {
+      id: 't-smart-counter',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'p-2',
+      offerCash: 1000,
+      offerPropertyIds: [],
+      offerJailCards: 0,
+      requestCash: 0,
+      requestPropertyIds: [24],
+      requestJailCards: 0,
+    });
+    expect(decision.action).toBe('counter');
+    if (decision.action === 'counter') {
+      expect(decision.counterOffer.offerPropertyIds).toContain(19);
+    }
+  });
+
+  it('records itemized trade logs, notices, cancellations, and rejections', () => {
+    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES);
+    state.properties[1] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+    state.properties[3] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+
+    const offer = {
+      id: 't-log-1',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'p-2',
+      offerCash: 500,
+      offerPropertyIds: [1],
+      offerJailCards: 0,
+      requestCash: 0,
+      requestPropertyIds: [3],
+      requestJailCards: 0,
+    };
+
+    // Proposal log (appendLog prepends newest entry at index 0)
+    const proposed = logTradeProposal({ ...state, pendingTrade: offer }, offer, false);
+    expect(proposed.logs[0].text).toContain('Chinsali + K500');
+    expect(proposed.logs[0].text).toContain('Nakonde');
+
+    // Cancel pending trade
+    const cancelled = cancelPendingTrade(proposed);
+    expect(cancelled.pendingTrade).toBeNull();
+    expect(cancelled.logs[0].text).toContain('withdrew');
+    expect(cancelled.logs[0].text).toContain('Chinsali + K500');
+
+    // Dismiss / reject trade
+    const dismissed = dismissPendingTrade(proposed);
+    expect(dismissed.pendingTrade).toBeNull();
+    expect(dismissed.logs[0].text).toContain('declined');
+    expect(dismissed.logs[0].text).toContain('Nakonde');
+
+    // Explicit rejection with reason
+    const rejectedWithReason = logTradeRejection(state, offer, "Won't break my Brown color set");
+    expect(rejectedWithReason.logs[0].text).toContain(
+      "Won't break my Brown color set",
+    );
+
+    // Completed trade has itemized log + itemized TabletopNotice
+    const completed = executeTrade(state, offer);
+    expect(completed.logs[0].text).toContain('Chinsali + K500');
+    expect(completed.logs[0].text).toContain('Nakonde');
+    expect(completed.lastNotice?.kind).toBe('trade');
+    expect(completed.lastNotice?.tradeDetails?.fromSummary).toBe('Chinsali + K500');
+    expect(completed.lastNotice?.tradeDetails?.toSummary).toBe('Nakonde');
   });
 });
