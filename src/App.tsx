@@ -11,6 +11,7 @@ import {
   KeyRound,
   Landmark,
   Maximize2,
+  MessageCircle,
   Minimize2,
   RotateCcw,
   Send,
@@ -158,9 +159,11 @@ export function App() {
   const [tradePartnerId, setTradePartnerId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showLogDrawer, setShowLogDrawer] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<'log' | 'chat'>('log');
+  const [showChatPopup, setShowChatPopup] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
   const [lastSeenChatCount, setLastSeenChatCount] = useState(0);
+  const desktopChatEndRef = useRef<HTMLDivElement | null>(null);
+  const popupChatEndRef = useRef<HTMLDivElement | null>(null);
 
   // Floating cash deltas per player
   const [cashDeltas, setCashDeltas] = useState<Record<string, { amount: number; key: number }>>({});
@@ -597,13 +600,24 @@ export function App() {
     }
   }, [isOnlinePlaying, online.room, drainOnlineAnimQueue]);
 
-  // Track unread chat messages when drawer is closed
+  // Track unread chat messages & auto-scroll visible chat views
   const onlineChatCount = online.room?.chat.length ?? 0;
   useEffect(() => {
-    if (showLogDrawer && drawerTab === 'chat') {
+    if (isOnlinePlaying && (isDesktop || showChatPopup)) {
       setLastSeenChatCount(onlineChatCount);
     }
-  }, [showLogDrawer, drawerTab, onlineChatCount]);
+  }, [isOnlinePlaying, isDesktop, showChatPopup, onlineChatCount]);
+
+  useEffect(() => {
+    if (!isOnlinePlaying) return;
+    if (isDesktop) {
+      desktopChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+    if (showChatPopup) {
+      popupChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [onlineChatCount, isOnlinePlaying, isDesktop, showChatPopup]);
+
   const unreadChatCount = isOnlinePlaying ? Math.max(0, onlineChatCount - lastSeenChatCount) : 0;
 
   useEffect(() => {
@@ -1360,6 +1374,25 @@ export function App() {
             })}
           </div>
 
+          {isOnlinePlaying && (
+            <button
+              onClick={() => {
+                soundManager.playUiTick();
+                setShowChatPopup(true);
+              }}
+              className="relative w-8 h-8 rounded-lg bg-[#241912] border border-[#c87d44]/40 text-[#f2cfa0] flex items-center justify-center shrink-0 cursor-pointer"
+              aria-label="Open Table Chat"
+              title="Table Chat"
+            >
+              <MessageCircle className="w-4 h-4" strokeWidth={1.7} />
+              {unreadChatCount > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-[#d98a4e] text-[#170f0a] font-mono-num text-[9px] font-bold flex items-center justify-center">
+                  {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             onClick={() => {
               soundManager.playUiTick();
@@ -1428,6 +1461,26 @@ export function App() {
                   <Minimize2 className="w-4 h-4" strokeWidth={1.6} />
                 ) : (
                   <Maximize2 className="w-4 h-4" strokeWidth={1.6} />
+                )}
+              </button>
+            )}
+
+            {!isDesktop && isOnlinePlaying && (
+              <button
+                onClick={() => {
+                  soundManager.playUiTick();
+                  setShowChatPopup(true);
+                }}
+                className="relative flex-1 h-7 px-2 rounded-lg bg-[#241912] hover:bg-[#302218] border border-[#c87d44]/40 text-[#f2cfa0] flex items-center justify-center gap-1 text-[11px] font-medium cursor-pointer transition-colors"
+                title="Open table chat"
+                aria-label="Open table chat"
+              >
+                <MessageCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
+                <span>Chat</span>
+                {unreadChatCount > 0 && (
+                  <span className="min-w-[14px] h-[14px] px-1 rounded-full bg-[#d98a4e] text-[#170f0a] font-mono-num text-[9px] font-bold flex items-center justify-center">
+                    {unreadChatCount > 9 ? '9+' : unreadChatCount}
+                  </span>
                 )}
               </button>
             )}
@@ -1532,6 +1585,91 @@ export function App() {
             </button>
           )}
         </div>
+
+        {/* Always-Visible Tabletop Chat Box on Desktop (Online Mode) */}
+        {isDesktop && isOnlinePlaying && (
+          <div className="flex-1 min-h-0 flex flex-col rounded-xl bg-[#18100b]/92 border border-[#f5efe6]/10 overflow-hidden my-0.5">
+            <div className="px-2.5 py-1.5 border-b border-[#f5efe6]/8 bg-[#140d09] flex items-center justify-between shrink-0">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#e6be8a]">
+                <MessageCircle className="w-3.5 h-3.5 text-[#d98a4e]" strokeWidth={1.7} />
+                Table chat
+              </span>
+              <span className="font-mono-num text-[10px] text-[#8c7b6b]">
+                {onlineChatCount}
+              </span>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-2 space-y-1.5">
+              {(online.room?.chat ?? []).length === 0 ? (
+                <p className="text-[10.5px] text-[#7c6d5f] py-4 text-center leading-snug">
+                  Say hello or send a quick reaction
+                </p>
+              ) : (
+                (online.room?.chat ?? []).map((m) => (
+                  <div
+                    key={m.id}
+                    className="px-2 py-1.5 rounded-lg bg-[#120c08]/90 border border-[#f5efe6]/6 text-[11px] space-y-0.5"
+                  >
+                    <div className="flex items-center gap-1">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: m.senderColor }}
+                      />
+                      <span className="font-medium text-[#e8d9c8] truncate">{m.senderName}</span>
+                    </div>
+                    <p
+                      className={`leading-snug break-words ${
+                        m.isReaction ? 'text-[#f2cfa0] font-medium' : 'text-[#cfc0b0]'
+                      }`}
+                    >
+                      {m.text}
+                    </p>
+                  </div>
+                ))
+              )}
+              <div ref={desktopChatEndRef} />
+            </div>
+
+            <div className="p-2 border-t border-[#f5efe6]/8 bg-[#140d09] space-y-1.5 shrink-0">
+              <div className="flex flex-wrap gap-1">
+                {QUICK_REACTIONS.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    onClick={() => handleSendChat(phrase, true)}
+                    className="px-1.5 py-0.5 rounded bg-[#241912] hover:bg-[#312218] border border-[#f5efe6]/10 text-[9.5px] text-[#e6be8a] cursor-pointer transition-colors"
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendChat(chatDraft, false);
+                }}
+                className="flex items-center gap-1"
+              >
+                <input
+                  type="text"
+                  value={chatDraft}
+                  onChange={(e) => setChatDraft(e.target.value)}
+                  maxLength={140}
+                  placeholder="Message..."
+                  className="flex-1 min-w-0 px-2 py-1 rounded-md bg-[#0f0a07] border border-[#f5efe6]/12 text-[11px] text-[#faf4ea] placeholder-[#7c6d5f] focus:outline-none focus:border-[#d98a4e]"
+                />
+                <button
+                  type="submit"
+                  disabled={!chatDraft.trim()}
+                  className="w-7 h-7 rounded-md bg-[#c47438] hover:bg-[#d48244] disabled:opacity-35 text-[#170f0a] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                  aria-label="Send message"
+                >
+                  <Send className="w-3 h-3" strokeWidth={1.8} />
+                </button>
+              </form>
+            </div>
+          </div>
+        )}
 
         {/* Bottom-Left Turn Status & Primary Action */}
         <div className={isPhoneLandscape ? 'space-y-1.5' : 'space-y-2'}>
@@ -1723,10 +1861,7 @@ export function App() {
           } rounded-lg bg-[#1b120d]/85 hover:bg-[#241912] border border-[#f5efe6]/10 text-[#b8a999] hover:text-[#f5efe6] cursor-pointer transition-colors shrink-0`}
         >
           <span className="flex items-center gap-1.5">
-            <span>{isOnlinePlaying ? 'Log & chat' : 'Match log'}</span>
-            {unreadChatCount > 0 && (
-              <span className="w-2 h-2 rounded-full bg-[#d98a4e]" aria-label="Unread messages" />
-            )}
+            <span>Match log</span>
           </span>
           <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.6} />
         </button>
@@ -1870,7 +2005,105 @@ export function App() {
         </div>
       )}
 
-      {/* ================= COLLAPSIBLE MATCH LOG & TABLE CHAT DRAWER ================= */}
+      {/* ================= MOBILE TABLE CHAT POPUP MODAL ================= */}
+      {showChatPopup && isOnlinePlaying && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
+          onClick={() => setShowChatPopup(false)}
+        >
+          <div
+            className="w-full max-w-sm h-[72dvh] max-h-[460px] rounded-2xl bg-[#201610] border border-[#c87d44]/40 shadow-[0_24px_56px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden animate-sheet-rise"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#18100b] border-b border-[#f5efe6]/10 px-4 py-3 flex items-center justify-between gap-2 shrink-0">
+              <span className="font-display font-semibold text-sm text-[#faf4ea] flex items-center gap-2">
+                <MessageCircle className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.7} />
+                Table chat
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowChatPopup(false)}
+                className="p-1 text-[#a69584] hover:text-[#f5efe6] hover:bg-[#f5efe6]/10 rounded-lg cursor-pointer"
+                aria-label="Close chat"
+              >
+                <X className="w-4.5 h-4.5" strokeWidth={1.6} />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-3 space-y-2">
+              {(online.room?.chat ?? []).length === 0 ? (
+                <p className="text-xs text-[#7c6d5f] py-8 text-center">
+                  Send a quick reaction or message to the table
+                </p>
+              ) : (
+                (online.room?.chat ?? []).map((m) => (
+                  <div
+                    key={m.id}
+                    className="px-3 py-2 rounded-lg bg-[#160f0a] border border-[#f5efe6]/8 text-xs space-y-0.5"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: m.senderColor }}
+                      />
+                      <span className="font-medium text-[#e8d9c8]">{m.senderName}</span>
+                    </div>
+                    <p
+                      className={`break-words ${
+                        m.isReaction ? 'text-[#f2cfa0] font-medium' : 'text-[#cfc0b0]'
+                      }`}
+                    >
+                      {m.text}
+                    </p>
+                  </div>
+                ))
+              )}
+              <div ref={popupChatEndRef} />
+            </div>
+
+            <div className="p-3 border-t border-[#f5efe6]/10 bg-[#18100b] space-y-2 shrink-0">
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_REACTIONS.map((phrase) => (
+                  <button
+                    key={phrase}
+                    type="button"
+                    onClick={() => handleSendChat(phrase, true)}
+                    className="px-2 py-1 rounded-md bg-[#241912] hover:bg-[#312218] border border-[#f5efe6]/10 text-[11px] text-[#e6be8a] cursor-pointer transition-colors"
+                  >
+                    {phrase}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendChat(chatDraft, false);
+                }}
+                className="flex items-center gap-1.5"
+              >
+                <input
+                  type="text"
+                  value={chatDraft}
+                  onChange={(e) => setChatDraft(e.target.value)}
+                  maxLength={140}
+                  placeholder="Say something..."
+                  className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#120c08] border border-[#f5efe6]/12 text-xs text-[#faf4ea] placeholder-[#7c6d5f] focus:outline-none focus:border-[#d98a4e]"
+                />
+                <button
+                  type="submit"
+                  disabled={!chatDraft.trim()}
+                  className="w-8 h-8 rounded-lg bg-[#c47438] hover:bg-[#d48244] disabled:opacity-35 text-[#170f0a] flex items-center justify-center cursor-pointer transition-colors shrink-0"
+                  aria-label="Send message"
+                >
+                  <Send className="w-3.5 h-3.5" strokeWidth={1.8} />
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= COLLAPSIBLE MATCH LOG DRAWER ================= */}
       {showLogDrawer && (
         <div
           className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex justify-end"
@@ -1881,35 +2114,9 @@ export function App() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-[#18100b] border-b border-[#f5efe6]/10 px-4 py-3 flex items-center justify-between gap-2">
-              {isOnlinePlaying ? (
-                <div className="inline-flex rounded-lg bg-[#120c08] border border-[#f5efe6]/8 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setDrawerTab('log')}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors ${
-                      drawerTab === 'log' ? 'bg-[#2a1d14] text-[#faf4ea]' : 'text-[#8c7b6b]'
-                    }`}
-                  >
-                    Log
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDrawerTab('chat')}
-                    className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer transition-colors flex items-center gap-1.5 ${
-                      drawerTab === 'chat' ? 'bg-[#2a1d14] text-[#faf4ea]' : 'text-[#8c7b6b]'
-                    }`}
-                  >
-                    <span>Chat</span>
-                    {unreadChatCount > 0 && drawerTab !== 'chat' && (
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#d98a4e]" />
-                    )}
-                  </button>
-                </div>
-              ) : (
-                <span className="font-display font-semibold text-sm text-[#f5efe6]">
-                  Match log · <span className="font-mono-num text-xs text-[#a69584]">Turn {gameState.turnNumber}</span>
-                </span>
-              )}
+              <span className="font-display font-semibold text-sm text-[#f5efe6]">
+                Match log · <span className="font-mono-num text-xs text-[#a69584]">Turn {gameState.turnNumber}</span>
+              </span>
               <button
                 onClick={() => setShowLogDrawer(false)}
                 className="p-1 text-[#a69584] hover:text-[#f5efe6] hover:bg-[#f5efe6]/10 rounded-lg cursor-pointer"
@@ -1918,97 +2125,27 @@ export function App() {
               </button>
             </div>
 
-            {isOnlinePlaying && drawerTab === 'chat' ? (
-              <div className="flex-1 flex flex-col min-h-0">
-                <div className="flex-1 overflow-y-auto thin-scroll p-3 space-y-2">
-                  {(online.room?.chat ?? []).length === 0 ? (
-                    <p className="text-xs text-[#7c6d5f] py-8 text-center">
-                      Send a quick reaction or message to the table
-                    </p>
-                  ) : (
-                    (online.room?.chat ?? []).map((m) => (
-                      <div
-                        key={m.id}
-                        className="px-3 py-2 rounded-lg bg-[#160f0a] border border-[#f5efe6]/8 text-xs space-y-0.5"
-                      >
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: m.senderColor }}
-                          />
-                          <span className="font-medium text-[#e8d9c8]">{m.senderName}</span>
-                        </div>
-                        <p className={m.isReaction ? 'text-[#f2cfa0] font-medium' : 'text-[#cfc0b0]'}>
-                          {m.text}
-                        </p>
-                      </div>
-                    ))
-                  )}
+            <div className="flex-1 overflow-y-auto thin-scroll p-3 space-y-1.5">
+              {gameState.logs.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`text-xs px-3 py-2 rounded-lg border ${
+                    entry.tone === 'money'
+                      ? 'bg-[#17281e] border-[#3d7052]/30 text-[#c9ebd6]'
+                      : entry.tone === 'alert'
+                        ? 'bg-[#301916] border-[#b8463e]/35 text-[#f2b5ae]'
+                        : entry.tone === 'card'
+                          ? 'bg-[#2c2015] border-[#c87d44]/30 text-[#f0d2b0]'
+                          : entry.tone === 'trade'
+                            ? 'bg-[#192433] border-[#4b78a8]/30 text-[#c4ddf5]'
+                            : 'bg-[#19110c] border-[#f5efe6]/6 text-[#cfc0b0]'
+                  }`}
+                >
+                  <span className="font-mono-num text-[10px] text-[#8c7b6b] mr-1.5">T{entry.turn}</span>
+                  {entry.text}
                 </div>
-
-                {/* Quick Reactions + Short Message Input */}
-                <div className="p-3 border-t border-[#f5efe6]/10 bg-[#18100b] space-y-2">
-                  <div className="flex flex-wrap gap-1.5">
-                    {QUICK_REACTIONS.map((phrase) => (
-                      <button
-                        key={phrase}
-                        type="button"
-                        onClick={() => handleSendChat(phrase, true)}
-                        className="px-2 py-1 rounded-md bg-[#241912] hover:bg-[#312218] border border-[#f5efe6]/10 text-[11px] text-[#e6be8a] cursor-pointer transition-colors"
-                      >
-                        {phrase}
-                      </button>
-                    ))}
-                  </div>
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleSendChat(chatDraft, false);
-                    }}
-                    className="flex items-center gap-1.5"
-                  >
-                    <input
-                      type="text"
-                      value={chatDraft}
-                      onChange={(e) => setChatDraft(e.target.value)}
-                      maxLength={140}
-                      placeholder="Say something..."
-                      className="flex-1 px-2.5 py-1.5 rounded-lg bg-[#120c08] border border-[#f5efe6]/12 text-xs text-[#faf4ea] placeholder-[#7c6d5f] focus:outline-none focus:border-[#d98a4e]"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!chatDraft.trim()}
-                      className="w-8 h-8 rounded-lg bg-[#c47438] hover:bg-[#d48244] disabled:opacity-35 text-[#170f0a] flex items-center justify-center cursor-pointer transition-colors shrink-0"
-                      aria-label="Send message"
-                    >
-                      <Send className="w-3.5 h-3.5" strokeWidth={1.8} />
-                    </button>
-                  </form>
-                </div>
-              </div>
-            ) : (
-              <div className="flex-1 overflow-y-auto thin-scroll p-3 space-y-1.5">
-                {gameState.logs.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`text-xs px-3 py-2 rounded-lg border ${
-                      entry.tone === 'money'
-                        ? 'bg-[#17281e] border-[#3d7052]/30 text-[#c9ebd6]'
-                        : entry.tone === 'alert'
-                          ? 'bg-[#301916] border-[#b8463e]/35 text-[#f2b5ae]'
-                          : entry.tone === 'card'
-                            ? 'bg-[#2c2015] border-[#c87d44]/30 text-[#f0d2b0]'
-                            : entry.tone === 'trade'
-                              ? 'bg-[#192433] border-[#4b78a8]/30 text-[#c4ddf5]'
-                              : 'bg-[#19110c] border-[#f5efe6]/6 text-[#cfc0b0]'
-                    }`}
-                  >
-                    <span className="font-mono-num text-[10px] text-[#8c7b6b] mr-1.5">T{entry.turn}</span>
-                    {entry.text}
-                  </div>
-                ))}
-              </div>
-            )}
+              ))}
+            </div>
           </div>
         </div>
       )}
