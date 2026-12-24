@@ -7,6 +7,7 @@ import {
   Drum,
   FastForward,
   Handshake,
+  Home,
   KeyRound,
   Landmark,
   Maximize2,
@@ -33,14 +34,18 @@ import { PropertiesModal } from './components/PropertiesModal';
 import { SetupScreen } from './components/SetupScreen';
 import { TradeModal } from './components/TradeModal';
 import { JAIL_BAIL, ZAMBIA_BOARD, ZAMBIA_TOKENS, formatKwacha } from './data/zambiaBoard';
-import { runBotStep } from './engine/botAI';
+import { runBotStep, shouldBotLeaveJail } from './engine/botAI';
 import {
   buildHouse,
   buyCurrentProperty,
+  canBuildHouse,
+  canSellHouse,
   createInitialGameState,
   declareBankruptcy,
+  dismissPendingTrade,
   endTurn,
   executeTrade,
+  hasFullColorSet,
   mortgageProperty,
   passAuction,
   payJailBail,
@@ -53,7 +58,7 @@ import {
   unmortgageProperty,
   useJailCard,
 } from './engine/gameEngine';
-import { GameState, HouseRules, PlayerSetupConfig, TabletopNotice } from './types/game';
+import { ColorGroup, GameState, HouseRules, PlayerSetupConfig, TabletopNotice } from './types/game';
 import { soundManager } from './utils/sound';
 import { clearSavedGameState, loadGameState, saveGameState } from './utils/storage';
 
@@ -128,7 +133,9 @@ export function App() {
 
   const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
   const [showProperties, setShowProperties] = useState(false);
-  const [showTrade, setShowTrade] = useState(false);
+  const [boardBuildMode, setBoardBuildMode] = useState<'none' | 'build' | 'sell'>('none');
+  const [isPickingTradePartner, setIsPickingTradePartner] = useState(false);
+  const [tradePartnerId, setTradePartnerId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [showLogDrawer, setShowLogDrawer] = useState(false);
 
@@ -378,9 +385,17 @@ export function App() {
     setGameState((prev) => (prev ? rollDiceAndMove(prev, [d1, d2]) : prev));
   }, []);
 
-  // Autonomous bot loop — pauses during roll animation AND while a Tabletop Event Slip is displaying
+  // Autonomous bot loop — pauses during roll animation, incoming trade review, or Tabletop Event Slip
   useEffect(() => {
-    if (!gameState || gameState.phase === 'GAME_OVER' || isAnimatingRoll || activeNotice) return;
+    if (
+      !gameState ||
+      gameState.phase === 'GAME_OVER' ||
+      isAnimatingRoll ||
+      activeNotice ||
+      gameState.pendingTrade
+    ) {
+      return;
+    }
 
     const currentPlayer = gameState.players[gameState.currentPlayerIndex];
     const auctionBotTurn =
@@ -412,11 +427,12 @@ export function App() {
     const timer = window.setTimeout(() => {
       if (currentPlayer.isBot && gameState.phase === 'ROLL') {
         if (currentPlayer.inJail) {
-          if (currentPlayer.getOutOfJailCards > 0) {
+          const jailMove = shouldBotLeaveJail(gameState, currentPlayer);
+          if (jailMove === 'card') {
             setGameState((prev) => (prev ? useJailCard(prev) : prev));
             return;
           }
-          if (currentPlayer.cash >= JAIL_BAIL + 2500) {
+          if (jailMove === 'bail') {
             setGameState((prev) => (prev ? payJailBail(prev) : prev));
             return;
           }
@@ -542,13 +558,55 @@ export function App() {
     setGameState(null);
     setSelectedSpaceId(null);
     setShowProperties(false);
-    setShowTrade(false);
+    setBoardBuildMode('none');
+    setIsPickingTradePartner(false);
+    setTradePartnerId(null);
     setShowSettings(false);
     setShowLogDrawer(false);
   };
 
+  const handleToggleTradePicker = () => {
+    soundManager.playUiTick();
+    setBoardBuildMode('none');
+    setIsPickingTradePartner((cur) => !cur);
+    setTradePartnerId(null);
+  };
+
+  const handleToggleBuildMode = (mode: 'build' | 'sell') => {
+    soundManager.playUiTick();
+    setIsPickingTradePartner(false);
+    setTradePartnerId(null);
+    setBoardBuildMode((cur) => (cur === mode ? 'none' : mode));
+  };
+
+  const handlePickTradePartner = (partnerId: string) => {
+    soundManager.playCardFlip();
+    setIsPickingTradePartner(false);
+    setTradePartnerId(partnerId);
+  };
+
+  useEffect(() => {
+    if (!isPickingTradePartner && boardBuildMode === 'none') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPickingTradePartner(false);
+        setBoardBuildMode('none');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isPickingTradePartner, boardBuildMode]);
+
+  useEffect(() => {
+    setIsPickingTradePartner(false);
+    setTradePartnerId(null);
+    setBoardBuildMode('none');
+  }, [gameState?.currentPlayerIndex, gameState?.phase]);
+
   const handleHumanRoll = (throwVector?: DiceThrowVector) => {
     soundManager.unlock();
+    setIsPickingTradePartner(false);
+    setBoardBuildMode('none');
     if (!gameState || gameState.phase !== 'ROLL' || isAnimatingRoll) return;
     void executeAnimatedRoll(gameState, throwVector ?? null);
   };
@@ -569,6 +627,37 @@ export function App() {
   const isHumanTurn = !currentPlayer.isBot && !currentPlayer.bankrupt;
   const canOpenSideTools = isHumanTurn && !isAnimatingRoll && gameState.phase !== 'AUCTION';
   const latestLog = gameState.logs[0];
+
+  const ALL_COLOR_GROUPS: ColorGroup[] = [
+    'brown',
+    'lightblue',
+    'pink',
+    'orange',
+    'red',
+    'yellow',
+    'green',
+    'darkblue',
+  ];
+  const ownsAnyColorSet =
+    isHumanTurn && ALL_COLOR_GROUPS.some((g) => hasFullColorSet(gameState, currentPlayer.id, g));
+  const buildableSpaceIds = isHumanTurn
+    ? ZAMBIA_BOARD.filter((s) => canBuildHouse(gameState, currentPlayer.id, s.id)).map((s) => s.id)
+    : [];
+  const sellableSpaceIds = isHumanTurn
+    ? ZAMBIA_BOARD.filter((s) => canSellHouse(gameState, currentPlayer.id, s.id)).map((s) => s.id)
+    : [];
+  const activeBoardBuildMode =
+    boardBuildMode === 'build' && buildableSpaceIds.length > 0
+      ? 'build'
+      : boardBuildMode === 'sell' && sellableSpaceIds.length > 0
+        ? 'sell'
+        : 'none';
+  const highlightedBoardSpaceIds =
+    activeBoardBuildMode === 'build'
+      ? buildableSpaceIds
+      : activeBoardBuildMode === 'sell'
+        ? sellableSpaceIds
+        : [];
 
   const tickerDotColor =
     latestLog?.tone === 'money'
@@ -603,16 +692,22 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto thin-scroll py-0.5 flex-1">
-            {gameState.players.map((p, idx) => (
-              <PlayerHudCard
-                key={p.id}
-                player={p}
-                state={gameState}
-                isActive={idx === gameState.currentPlayerIndex}
-                cashDelta={cashDeltas[p.id]?.amount}
-                compact
-              />
-            ))}
+            {gameState.players.map((p, idx) => {
+              const selectable = isPickingTradePartner && !p.bankrupt && p.id !== currentPlayer.id;
+              return (
+                <PlayerHudCard
+                  key={p.id}
+                  player={p}
+                  state={gameState}
+                  isActive={idx === gameState.currentPlayerIndex}
+                  cashDelta={cashDeltas[p.id]?.amount}
+                  compact
+                  tradeSelectable={selectable}
+                  tradePickingActive={isPickingTradePartner}
+                  onSelectForTrade={handlePickTradePartner}
+                />
+              );
+            })}
           </div>
 
           <button
@@ -691,32 +786,76 @@ export function App() {
           {/* Tabletop Actions — always full-width stacked so labels never truncate */}
           <div className={isPhoneLandscape ? 'space-y-1' : 'pt-1 space-y-1.5'}>
             <button
-              onClick={() => {
-                soundManager.playUiTick();
-                setShowTrade(true);
-              }}
+              onClick={handleToggleTradePicker}
               disabled={!canOpenSideTools || gameState.phase === 'DEBT'}
               className={`w-full flex items-center justify-start ${
                 isPhoneLandscape ? 'gap-2 px-2.5 py-1.5 text-[11px]' : 'gap-2.5 px-3 py-2 text-xs'
-              } bg-[#241912] hover:bg-[#302218] disabled:opacity-40 text-[#f5efe6] rounded-lg border border-[#f5efe6]/10 cursor-pointer transition-colors`}
+              } ${
+                isPickingTradePartner
+                  ? 'bg-[#362417] border-[#d98a4e] text-[#faf4ea]'
+                  : 'bg-[#241912] hover:bg-[#302218] border-[#f5efe6]/10 text-[#f5efe6]'
+              } disabled:opacity-40 rounded-lg border cursor-pointer transition-colors`}
             >
               <Handshake className="w-3.5 h-3.5 text-[#d98a4e] shrink-0" strokeWidth={1.6} />
-              <span className="font-medium">Trade</span>
+              <span className="font-medium">
+                {isPickingTradePartner ? 'Cancel trade' : 'Trade'}
+              </span>
             </button>
 
-            <button
-              onClick={() => {
-                soundManager.playUiTick();
-                setShowProperties(true);
-              }}
-              disabled={!canOpenSideTools}
-              className={`w-full flex items-center justify-start ${
-                isPhoneLandscape ? 'gap-2 px-2.5 py-1.5 text-[11px]' : 'gap-2.5 px-3 py-2 text-xs'
-              } bg-[#241912] hover:bg-[#302218] disabled:opacity-40 text-[#f5efe6] rounded-lg border border-[#f5efe6]/10 cursor-pointer transition-colors`}
-            >
-              <Landmark className="w-3.5 h-3.5 text-[#d98a4e] shrink-0" strokeWidth={1.6} />
-              <span className="font-medium">Deeds</span>
-            </button>
+            {/* Deeds + attached Build / Sell House options when player owns a color set */}
+            <div className="rounded-lg bg-[#241912] border border-[#f5efe6]/10 overflow-hidden">
+              <button
+                onClick={() => {
+                  soundManager.playUiTick();
+                  setBoardBuildMode('none');
+                  setShowProperties(true);
+                }}
+                disabled={!canOpenSideTools}
+                className={`w-full flex items-center justify-start ${
+                  isPhoneLandscape ? 'gap-2 px-2.5 py-1.5 text-[11px]' : 'gap-2.5 px-3 py-2 text-xs'
+                } hover:bg-[#302218] disabled:opacity-40 text-[#f5efe6] cursor-pointer transition-colors`}
+              >
+                <Landmark className="w-3.5 h-3.5 text-[#d98a4e] shrink-0" strokeWidth={1.6} />
+                <span className="font-medium">Deeds</span>
+              </button>
+
+              {ownsAnyColorSet && canOpenSideTools && (
+                <div className="border-t border-[#f5efe6]/8 bg-[#1a120d] p-1 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleBuildMode('build')}
+                    disabled={buildableSpaceIds.length === 0}
+                    className={`w-full flex items-center justify-start ${
+                      isPhoneLandscape ? 'gap-1.5 px-2 py-1 text-[10.5px]' : 'gap-2 px-2.5 py-1.5 text-[11.5px]'
+                    } rounded-md font-medium cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+                      activeBoardBuildMode === 'build'
+                        ? 'bg-[#1f6e46] text-[#faf4ea]'
+                        : 'text-[#d9e8de] hover:bg-[#24362b]'
+                    }`}
+                  >
+                    <Home className="w-3 h-3 shrink-0" strokeWidth={1.8} />
+                    <span>{activeBoardBuildMode === 'build' ? 'Done building' : 'Build house'}</span>
+                  </button>
+
+                  {sellableSpaceIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => handleToggleBuildMode('sell')}
+                      className={`w-full flex items-center justify-start ${
+                        isPhoneLandscape ? 'gap-1.5 px-2 py-1 text-[10.5px]' : 'gap-2 px-2.5 py-1.5 text-[11.5px]'
+                      } rounded-md font-medium cursor-pointer transition-colors ${
+                        activeBoardBuildMode === 'sell'
+                          ? 'bg-[#942622] text-[#faf4ea]'
+                          : 'text-[#ebd0cd] hover:bg-[#381d1a]'
+                      }`}
+                    >
+                      <Home className="w-3 h-3 shrink-0" strokeWidth={1.8} />
+                      <span>{activeBoardBuildMode === 'sell' ? 'Done selling' : 'Sell house'}</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Phone-Landscape Compact Latest Event Box (replaces top ticker so board fills ~88dvh!) */}
@@ -848,21 +987,45 @@ export function App() {
             state={gameState}
             viewMode={viewMode}
             diceOverlay={diceOverlay}
-            canInteractiveRoll={isHumanTurn && gameState.phase === 'ROLL' && !isAnimatingRoll}
+            canInteractiveRoll={
+              isHumanTurn &&
+              gameState.phase === 'ROLL' &&
+              !isAnimatingRoll &&
+              activeBoardBuildMode === 'none'
+            }
             onInteractiveThrow={(vector) => handleHumanRoll(vector)}
             movingToken={movingToken}
             cameraFocusPos={cameraFocusPos}
             cameraEffect={cameraEffect}
             flyingCardDeck={flyingCardDeck}
+            highlightedSpaceIds={highlightedBoardSpaceIds}
+            highlightTone={activeBoardBuildMode === 'sell' ? 'sell' : 'build'}
             landingSpaceId={landingSpaceId}
             activeNotice={activeNotice}
             passGoPopKey={passGoPopKey}
             speedMultiplier={speedMultiplier}
             onSelectSpace={(id) => {
-              if (!isAnimatingRoll) {
-                soundManager.playUiTick();
-                setSelectedSpaceId(id);
+              if (isAnimatingRoll) return;
+              if (activeBoardBuildMode === 'build') {
+                if (buildableSpaceIds.includes(id)) {
+                  handleBuildHouse(id);
+                } else {
+                  soundManager.playUiTick();
+                  setBoardBuildMode('none');
+                }
+                return;
               }
+              if (activeBoardBuildMode === 'sell') {
+                if (sellableSpaceIds.includes(id)) {
+                  setGameState((prev) => (prev ? sellHouse(prev, currentPlayer.id, id) : prev));
+                } else {
+                  soundManager.playUiTick();
+                  setBoardBuildMode('none');
+                }
+                return;
+              }
+              soundManager.playUiTick();
+              setSelectedSpaceId(id);
             }}
           />
         </div>
@@ -883,16 +1046,22 @@ export function App() {
               : 'gap-3'
           }`}
         >
-          {gameState.players.map((p, idx) => (
-            <PlayerHudCard
-              key={p.id}
-              player={p}
-              state={gameState}
-              isActive={idx === gameState.currentPlayerIndex}
-              cashDelta={cashDeltas[p.id]?.amount}
-              slim={isPhoneLandscape}
-            />
-          ))}
+          {gameState.players.map((p, idx) => {
+            const selectable = isPickingTradePartner && !p.bankrupt && p.id !== currentPlayer.id;
+            return (
+              <PlayerHudCard
+                key={p.id}
+                player={p}
+                state={gameState}
+                isActive={idx === gameState.currentPlayerIndex}
+                cashDelta={cashDeltas[p.id]?.amount}
+                slim={isPhoneLandscape}
+                tradeSelectable={selectable}
+                tradePickingActive={isPickingTradePartner}
+                onSelectForTrade={handlePickTradePartner}
+              />
+            );
+          })}
         </div>
 
         <button
@@ -914,27 +1083,57 @@ export function App() {
       <div className="flex landscape:hidden w-full items-center justify-between gap-2 px-3 pb-2.5 pt-1 z-20 shrink-0">
         <div className="flex items-center gap-1.5">
           <button
-            onClick={() => {
-              soundManager.playUiTick();
-              setShowTrade(true);
-            }}
+            onClick={handleToggleTradePicker}
             disabled={!canOpenSideTools || gameState.phase === 'DEBT'}
-            className="w-10 h-10 rounded-xl bg-[#241912] disabled:opacity-40 text-[#d98a4e] border border-[#f5efe6]/12 flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
-            aria-label="Trade"
+            className={`w-10 h-10 rounded-xl disabled:opacity-40 border flex items-center justify-center cursor-pointer active:scale-95 transition-colors ${
+              isPickingTradePartner
+                ? 'bg-[#362417] border-[#d98a4e] text-[#faf4ea]'
+                : 'bg-[#241912] border-[#f5efe6]/12 text-[#d98a4e]'
+            }`}
+            aria-label={isPickingTradePartner ? 'Cancel trade' : 'Trade'}
           >
             <Handshake className="w-4.5 h-4.5" strokeWidth={1.6} />
           </button>
           <button
             onClick={() => {
               soundManager.playUiTick();
+              setBoardBuildMode('none');
               setShowProperties(true);
             }}
             disabled={!canOpenSideTools}
             className="w-10 h-10 rounded-xl bg-[#241912] disabled:opacity-40 text-[#d98a4e] border border-[#f5efe6]/12 flex items-center justify-center cursor-pointer active:scale-95 transition-colors"
-            aria-label="Portfolio"
+            aria-label="Deeds"
           >
             <Landmark className="w-4.5 h-4.5" strokeWidth={1.6} />
           </button>
+          {ownsAnyColorSet && canOpenSideTools && (
+            <button
+              onClick={() => handleToggleBuildMode('build')}
+              disabled={buildableSpaceIds.length === 0}
+              className={`h-10 px-2.5 rounded-xl disabled:opacity-40 border text-xs font-medium flex items-center gap-1 cursor-pointer active:scale-95 transition-colors ${
+                activeBoardBuildMode === 'build'
+                  ? 'bg-[#1f6e46] border-[#2da366] text-[#faf4ea]'
+                  : 'bg-[#241912] border-[#f5efe6]/12 text-[#8be3b0]'
+              }`}
+              aria-label="Build house"
+            >
+              <Home className="w-3.5 h-3.5" strokeWidth={1.7} />
+              <span>Build</span>
+            </button>
+          )}
+          {sellableSpaceIds.length > 0 && canOpenSideTools && (
+            <button
+              onClick={() => handleToggleBuildMode('sell')}
+              className={`h-10 px-2.5 rounded-xl border text-xs font-medium flex items-center gap-1 cursor-pointer active:scale-95 transition-colors ${
+                activeBoardBuildMode === 'sell'
+                  ? 'bg-[#942622] border-[#c43b33] text-[#faf4ea]'
+                  : 'bg-[#241912] border-[#f5efe6]/12 text-[#f09e97]'
+              }`}
+              aria-label="Sell house"
+            >
+              <span>Sell</span>
+            </button>
+          )}
         </div>
 
         <div className="flex-1 flex items-center justify-end gap-1.5">
@@ -1284,10 +1483,69 @@ export function App() {
         />
       )}
 
-      {showTrade && (
+      {/* ================= QUIET TRADE TARGET PROMPT ================= */}
+      {isPickingTradePartner && (
+        <div className="fixed top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2 rounded-xl bg-[#1b130e]/95 border border-[#d98a4e]/60 shadow-[0_12px_32px_rgba(0,0,0,0.6)] animate-sheet-rise">
+          <span className="text-xs text-[#f5efe6]">Select a player card to trade with</span>
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.playUiTick();
+              setIsPickingTradePartner(false);
+            }}
+            className="text-xs text-[#b8a999] hover:text-[#faf4ea] cursor-pointer transition-colors"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {/* ================= QUIET BOARD BUILD / SELL PROMPT ================= */}
+      {activeBoardBuildMode !== 'none' && (
+        <div
+          className={`fixed top-3 left-1/2 -translate-x-1/2 z-40 flex items-center gap-3 px-4 py-2 rounded-xl bg-[#1b130e]/95 border shadow-[0_12px_32px_rgba(0,0,0,0.6)] animate-sheet-rise ${
+            activeBoardBuildMode === 'build' ? 'border-[#2da366]/65' : 'border-[#c43b33]/65'
+          }`}
+        >
+          <span className="text-xs text-[#f5efe6]">
+            {activeBoardBuildMode === 'build'
+              ? 'Click a highlighted property to build a house'
+              : 'Click a highlighted property to sell a house'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              soundManager.playUiTick();
+              setBoardBuildMode('none');
+            }}
+            className="text-xs text-[#b8a999] hover:text-[#faf4ea] cursor-pointer transition-colors"
+          >
+            Done
+          </button>
+        </div>
+      )}
+
+      {tradePartnerId && !gameState.pendingTrade && (
         <TradeModal
           state={gameState}
-          onClose={() => setShowTrade(false)}
+          partnerId={tradePartnerId}
+          onClose={() => setTradePartnerId(null)}
+          onSwitchPartner={() => {
+            setTradePartnerId(null);
+            setIsPickingTradePartner(true);
+          }}
+          onExecuteTrade={(offer) => setGameState((prev) => (prev ? executeTrade(prev, offer) : prev))}
+        />
+      )}
+
+      {/* Incoming proactive trade offer from an AI bot to a Human player */}
+      {gameState.pendingTrade && (
+        <TradeModal
+          key={gameState.pendingTrade.id}
+          state={gameState}
+          partnerId={gameState.pendingTrade.fromPlayerId}
+          incomingOffer={gameState.pendingTrade}
+          onClose={() => setGameState((prev) => (prev ? dismissPendingTrade(prev) : prev))}
           onExecuteTrade={(offer) => setGameState((prev) => (prev ? executeTrade(prev, offer) : prev))}
         />
       )}

@@ -82,6 +82,7 @@ export function createInitialGameState(
       id: `p-${idx + 1}`,
       name: cfg.name.trim() || `Player ${idx + 1}`,
       isBot: cfg.isBot,
+      botDifficulty: cfg.isBot ? (cfg.botDifficulty ?? 'medium') : undefined,
       token,
       cash: STARTING_CASH,
       position: 0,
@@ -138,6 +139,7 @@ export function createInitialGameState(
     pendingSpaceId: null,
     auction: null,
     pendingTrade: null,
+    lastBotTradeTurnByPlayer: {},
     pendingDebt: null,
     winnerId: null,
     logs: initialLogs,
@@ -1098,6 +1100,17 @@ export function executeTrade(state: GameState, offer: TradeOffer): GameState {
     toPlayerId: to.id,
   });
   return withEvent(next, 'trade');
+}
+
+export function dismissPendingTrade(state: GameState): GameState {
+  if (!state.pendingTrade) return state;
+  const from = getPlayerById(state, state.pendingTrade.fromPlayerId);
+  const to = getPlayerById(state, state.pendingTrade.toPlayerId);
+  const next: GameState = { ...state, pendingTrade: null };
+  if (from && to) {
+    return appendLog(next, `${to.name} declined ${from.name}'s trade offer.`, 'trade');
+  }
+  return next;
 }
 
 export function payPendingDebt(state: GameState): GameState {

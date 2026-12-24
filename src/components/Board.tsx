@@ -37,6 +37,8 @@ interface BoardProps {
   cameraFocusPos: number | null;
   cameraEffect?: BoardCameraEffect;
   flyingCardDeck?: 'chance' | 'chest' | null;
+  highlightedSpaceIds?: number[];
+  highlightTone?: 'build' | 'sell';
   landingSpaceId: number | null;
   activeNotice: TabletopNotice | null;
   passGoPopKey: number | null;
@@ -432,12 +434,16 @@ export const Board: React.FC<BoardProps> = ({
   cameraFocusPos,
   cameraEffect = 'none',
   flyingCardDeck = null,
+  highlightedSpaceIds = [],
+  highlightTone = 'build',
   landingSpaceId,
   activeNotice,
   passGoPopKey,
   speedMultiplier,
   onSelectSpace,
 }) => {
+  const highlightSet = new Set(highlightedSpaceIds);
+  const isActionSelectMode = highlightSet.size > 0;
   const currentPlayer = state.players[state.currentPlayerIndex];
   const activeDisplayPos = movingToken
     ? movingToken.displayPos
@@ -824,16 +830,32 @@ export const Board: React.FC<BoardProps> = ({
             </div>
           );
 
+          const isActionTarget = highlightSet.has(space.id);
+
           return (
             <button
               key={space.id}
               type="button"
               onClick={() => onSelectSpace(space.id)}
               style={{ gridRow: row, gridColumn: col }}
-              className={`relative w-full h-full min-w-0 min-h-0 linen-tile hover:brightness-[1.03] transition-[filter,box-shadow] duration-150 cursor-pointer overflow-visible ${
-                isCurrentHighlight ? 'animate-tile-settle' : ''
-              } ${prop?.mortgaged ? 'opacity-65' : ''}`}
-              title={`${space.name}${space.price ? ` — ${formatKwacha(space.price)}` : ''}`}
+              className={`relative w-full h-full min-w-0 min-h-0 linen-tile hover:brightness-[1.04] transition-[filter,box-shadow,opacity] duration-150 cursor-pointer overflow-visible ${
+                isActionTarget
+                  ? highlightTone === 'sell'
+                    ? 'animate-tile-sell-pulse z-25'
+                    : 'animate-tile-build-pulse z-25'
+                  : isActionSelectMode
+                    ? 'opacity-55'
+                    : isCurrentHighlight
+                      ? 'animate-tile-settle'
+                      : ''
+              } ${prop?.mortgaged && !isActionTarget ? 'opacity-65' : ''}`}
+              title={
+                isActionTarget
+                  ? highlightTone === 'sell'
+                    ? `Sell house on ${space.name}`
+                    : `Build house on ${space.name}`
+                  : `${space.name}${space.price ? ` — ${formatKwacha(space.price)}` : ''}`
+              }
             >
               {/* Outer-bleed notched ownership pennant bearing player initial */}
               {owner && (

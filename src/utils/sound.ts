@@ -842,6 +842,52 @@ class SoundManager {
     this.playNoiseBurst(1700, 3.0, 0.014, 0.09, 0, 'bandpass');
   }
 
+  /** Simple construction sound: crisp double wooden hammer tap + timber settle */
+  public playBuildSound(): void {
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.sfxGain || !this.sfxEnabled) return;
+    this.duckDrums(0.72, 0.32);
+
+    const strike = (delay: number, pitchScale: number, strength: number) => {
+      const now = ctx.currentTime + delay;
+
+      // Solid timber knock body
+      const wood = ctx.createOscillator();
+      const woodGain = ctx.createGain();
+      wood.type = 'sine';
+      wood.frequency.setValueAtTime(240 * pitchScale, now);
+      wood.frequency.exponentialRampToValueAtTime(108 * pitchScale, now + 0.045);
+      woodGain.gain.setValueAtTime(0.0001, now);
+      woodGain.gain.linearRampToValueAtTime(0.24 * strength, now + 0.0025);
+      woodGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.06);
+      wood.connect(woodGain);
+      woodGain.connect(this.sfxGain!);
+      wood.start(now);
+      wood.stop(now + 0.068);
+
+      // Crisp hammer-head metallic tap transient
+      const nail = ctx.createOscillator();
+      const nailGain = ctx.createGain();
+      nail.type = 'triangle';
+      nail.frequency.setValueAtTime(1680 * pitchScale, now);
+      nail.frequency.exponentialRampToValueAtTime(980 * pitchScale, now + 0.022);
+      nailGain.gain.setValueAtTime(0.0001, now);
+      nailGain.gain.linearRampToValueAtTime(0.11 * strength, now + 0.0015);
+      nailGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.028);
+      nail.connect(nailGain);
+      nailGain.connect(this.sfxGain!);
+      nail.start(now);
+      nail.stop(now + 0.034);
+
+      // Short dry wood impact transient
+      this.playNoiseBurst(1350 * pitchScale, 2.0, 0.018, 0.2 * strength, delay, 'bandpass');
+    };
+
+    // Double hammer tap ("tak-tak!")
+    strike(0, 0.96, 0.85);
+    strike(0.105, 1.08, 1.0);
+  }
+
   public play(event: SoundEvent): void {
     this.unlock();
     if (!this.sfxEnabled) return;
@@ -894,11 +940,7 @@ class SoundManager {
         break;
 
       case 'build':
-        // Solid wooden house block drop
-        this.duckDrums(0.7, 0.32);
-        this.playDiceImpact(0.9, 1);
-        this.playSilimbaNote(329.63, 0.14, 0.03, 0.22);
-        this.playSilimbaNote(493.88, 0.15, 0.095, 0.32);
+        this.playBuildSound();
         break;
 
       case 'jail': {

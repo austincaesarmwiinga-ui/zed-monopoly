@@ -69,10 +69,13 @@ export interface TokenDef {
   textColor?: string;
 }
 
+export type BotDifficulty = 'easy' | 'medium' | 'hard';
+
 export interface Player {
   id: string;
   name: string;
   isBot: boolean;
+  botDifficulty?: BotDifficulty;
   token: TokenDef;
   cash: number;
   position: number;
@@ -167,6 +170,8 @@ export interface GameState {
   pendingSpaceId: number | null;
   auction: AuctionState | null;
   pendingTrade: TradeOffer | null;
+  /** Tracks last turn number each bot initiated a trade to avoid spam */
+  lastBotTradeTurnByPlayer?: Record<string, number>;
   pendingDebt: PendingDebt | null;
   winnerId: string | null;
   logs: LogEntry[];
@@ -195,5 +200,6 @@ export interface GameState {
 export interface PlayerSetupConfig {
   name: string;
   isBot: boolean;
+  botDifficulty?: BotDifficulty;
   tokenId: string;
 }

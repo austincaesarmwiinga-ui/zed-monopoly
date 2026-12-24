@@ -11,6 +11,9 @@ interface PlayerHudCardProps {
   cashDelta?: number | null;
   compact?: boolean;
   slim?: boolean;
+  tradeSelectable?: boolean;
+  tradePickingActive?: boolean;
+  onSelectForTrade?: (playerId: string) => void;
 }
 
 function getOwnedSwatchColors(state: GameState, playerId: string): string[] {
@@ -84,9 +87,24 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
   cashDelta,
   compact = false,
   slim = false,
+  tradeSelectable = false,
+  tradePickingActive = false,
+  onSelectForTrade,
 }) => {
   const ownedColors = getOwnedSwatchColors(state, player.id);
   const { displayCash, trend, bumpKey } = useRollingCash(player.cash);
+
+  const tradeCardClasses = tradeSelectable
+    ? 'border-[#d98a4e] bg-[#2c1e15] hover:bg-[#38261a] opacity-100 cursor-pointer animate-trade-target-pulse z-20'
+    : tradePickingActive
+      ? 'opacity-45'
+      : '';
+
+  const handleCardClick = () => {
+    if (tradeSelectable && onSelectForTrade) {
+      onSelectForTrade(player.id);
+    }
+  };
 
   const balanceColorClass =
     trend === 'up'
@@ -117,11 +135,21 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
   if (compact) {
     return (
       <div
+        role={tradeSelectable ? 'button' : undefined}
+        tabIndex={tradeSelectable ? 0 : undefined}
+        onClick={handleCardClick}
+        onKeyDown={(e) => {
+          if (tradeSelectable && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            handleCardClick();
+          }
+        }}
+        title={tradeSelectable ? `Trade with ${player.name}` : undefined}
         className={`relative flex items-center gap-2 rounded-lg border transition-[transform,background-color,border-color,opacity,padding] duration-250 shrink-0 ${
           isActive
             ? 'bg-[#322218] px-3 py-2 scale-[1.06] z-10 shadow-[0_8px_20px_rgba(0,0,0,0.5)]'
             : 'bg-[#211711]/88 px-2 py-1.5 scale-[0.95] opacity-75'
-        } ${plaqueTrendBorder} ${player.bankrupt ? 'opacity-35 grayscale' : ''}`}
+        } ${plaqueTrendBorder} ${tradeCardClasses} ${player.bankrupt ? 'opacity-35 grayscale' : ''}`}
       >
         <div
           className={`rounded-md bg-[#18100b] border flex items-center justify-center shrink-0 relative transition-[width,height] duration-200 ${
@@ -218,11 +246,21 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
   if (slim) {
     return (
       <div
+        role={tradeSelectable ? 'button' : undefined}
+        tabIndex={tradeSelectable ? 0 : undefined}
+        onClick={handleCardClick}
+        onKeyDown={(e) => {
+          if (tradeSelectable && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            handleCardClick();
+          }
+        }}
+        title={tradeSelectable ? `Trade with ${player.name}` : undefined}
         className={`relative w-full rounded-lg border transition-[transform,background-color,border-color,opacity,padding] duration-250 origin-right ${
           isActive
             ? 'bg-[#322218] px-2.5 py-1.5 scale-[1.04] z-10 shadow-[0_8px_18px_rgba(0,0,0,0.52)]'
             : 'bg-[#201610]/85 px-2 py-1 scale-[0.95] opacity-75'
-        } ${plaqueTrendBorder} ${player.bankrupt ? 'opacity-35 grayscale' : ''}`}
+        } ${plaqueTrendBorder} ${tradeCardClasses} ${player.bankrupt ? 'opacity-35 grayscale' : ''}`}
       >
         {isActive && (
           <span
@@ -325,11 +363,21 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
   // Standard desktop landscape right-rail plaque
   return (
     <div
+      role={tradeSelectable ? 'button' : undefined}
+      tabIndex={tradeSelectable ? 0 : undefined}
+      onClick={handleCardClick}
+      onKeyDown={(e) => {
+        if (tradeSelectable && (e.key === 'Enter' || e.key === ' ')) {
+          e.preventDefault();
+          handleCardClick();
+        }
+      }}
+      title={tradeSelectable ? `Trade with ${player.name}` : undefined}
       className={`relative w-full rounded-xl border transition-[transform,background-color,border-color,opacity,padding,box-shadow] duration-250 origin-right ${
         isActive
           ? 'bg-[#322218] px-3.5 py-3 scale-[1.09] -translate-x-1.5 z-10 shadow-[0_14px_30px_rgba(0,0,0,0.58)]'
           : 'bg-[#201610]/85 px-2.5 py-2 scale-[0.94] opacity-72'
-      } ${plaqueTrendBorder} ${player.bankrupt ? 'opacity-35 grayscale' : ''}`}
+      } ${plaqueTrendBorder} ${tradeCardClasses} ${player.bankrupt ? 'opacity-35 grayscale' : ''}`}
     >
       {isActive && (
         <span
@@ -386,6 +434,15 @@ export const PlayerHudCard: React.FC<PlayerHudCardProps> = ({
               />
               <span className="truncate">{player.name}</span>
             </span>
+            {player.isBot && !isActive && (
+              <span className="text-[9.5px] text-[#9c8c7c] shrink-0">
+                {player.botDifficulty === 'hard'
+                  ? 'Hard'
+                  : player.botDifficulty === 'easy'
+                    ? 'Easy'
+                    : 'Med'}
+              </span>
+            )}
             {isActive && (
               <span
                 className="w-2 h-2 rounded-full shrink-0 bg-[#e69a55]"

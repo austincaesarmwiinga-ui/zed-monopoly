@@ -17,7 +17,12 @@ import {
   sellHouse,
   startAuction,
 } from './gameEngine';
-import { runBotStep } from './botAI';
+import {
+  evaluateBotTradeResponse,
+  findProactiveBotTrade,
+  runBotStep,
+  shouldBotLeaveJail,
+} from './botAI';
 
 const DEFAULT_RULES = {
   freeParkingJackpot: true,
@@ -124,6 +129,98 @@ describe('Zambia Monopoly Engine', () => {
     expect(firstSell).toBe(1);
     state = sellHouse(state, 'p-1', firstSell!);
     expect(getColorGroupHouseTotal(state, 'brown')).toBe(2);
+  });
+
+  it('evaluates bot trade responses with accept, counter-offer, and reject', () => {
+    const state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES);
+    // Give bot (p-2) Chinsali (id 1, price K600)
+    state.properties[1] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+
+    // 1. Fair offer -> Accept (bot values Chinsali at 1.55x = K930 since it's half of the 2-town brown set)
+    const acceptDecision = evaluateBotTradeResponse(state, {
+      id: 't-accept',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'p-2',
+      offerCash: 950,
+      offerPropertyIds: [],
+      offerJailCards: 0,
+      requestCash: 0,
+      requestPropertyIds: [1],
+      requestJailCards: 0,
+    });
+    expect(acceptDecision.action).toBe('accept');
+
+    // 2. Slightly low offer -> Counter-offer asking for fairer cash
+    const counterDecision = evaluateBotTradeResponse(state, {
+      id: 't-counter',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'p-2',
+      offerCash: 300,
+      offerPropertyIds: [],
+      offerJailCards: 0,
+      requestCash: 0,
+      requestPropertyIds: [1],
+      requestJailCards: 0,
+    });
+    expect(counterDecision.action).toBe('counter');
+    if (counterDecision.action === 'counter') {
+      expect(counterDecision.counterOffer.offerCash).toBeGreaterThan(300);
+    }
+
+    // 3. Impossible cash request -> Reject
+    const rejectDecision = evaluateBotTradeResponse(state, {
+      id: 't-reject',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'p-2',
+      offerCash: 0,
+      offerPropertyIds: [],
+      offerJailCards: 0,
+      requestCash: 999999,
+      requestPropertyIds: [],
+      requestJailCards: 0,
+    });
+    expect(rejectDecision.action).toBe('reject');
+  });
+
+  it('differentiates Easy vs Hard bot strategies (late-game Jail hiding and proactive trades)', () => {
+    const state = createInitialGameState(
+      [
+        { name: 'Chanda', isBot: false, tokenId: 'eagle' },
+        { name: 'EasyBot', isBot: true, botDifficulty: 'easy', tokenId: 'copper' },
+        { name: 'HardBot', isBot: true, botDifficulty: 'hard', tokenId: 'drum' },
+      ],
+      DEFAULT_RULES,
+    );
+
+    // 1. Proactive trade: HardBot owns 2 of 3 Orange properties (16, 18), Chanda owns 19
+    state.properties[16] = { ownerId: 'p-3', houses: 0, mortgaged: false };
+    state.properties[18] = { ownerId: 'p-3', houses: 0, mortgaged: false };
+    state.properties[19] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+    const hardOffer = findProactiveBotTrade(state, state.players[2]);
+    expect(hardOffer).not.toBeNull();
+    expect(hardOffer?.toPlayerId).toBe('p-1');
+    expect(hardOffer?.requestPropertyIds).toContain(19);
+
+    // EasyBot never initiates proactive trades even when 1 away from a monopoly
+    state.properties[1] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    state.properties[3] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+    expect(findProactiveBotTrade(state, state.players[1])).toBeNull();
+
+    // 2. Late-game Jail hiding: fill most of the board and give Chanda built-up Green monopoly
+    for (const sp of ZAMBIA_BOARD) {
+      if (state.properties[sp.id] && !state.properties[sp.id].ownerId) {
+        state.properties[sp.id] = { ownerId: 'p-1', houses: 0, mortgaged: false };
+      }
+    }
+    state.properties[31] = { ownerId: 'p-1', houses: 4, mortgaged: false };
+    state.properties[32] = { ownerId: 'p-1', houses: 4, mortgaged: false };
+    state.properties[34] = { ownerId: 'p-1', houses: 4, mortgaged: false };
+
+    state.players[1].inJail = true;
+    state.players[2].inJail = true;
+    // HardBot stays safely in Jail to dodge high rents, while EasyBot pays bail
+    expect(shouldBotLeaveJail(state, state.players[2])).toBe('stay');
+    expect(shouldBotLeaveJail(state, state.players[1])).toBe('bail');
   });
 
   it('allows AI bots to play a turn cleanly without crashing', () => {

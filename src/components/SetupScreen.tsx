@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Bot, Play, Plus, RotateCcw, Trash2, User } from 'lucide-react';
+import { Bot, Check, Play, Plus, RotateCcw, Trash2, User } from 'lucide-react';
 import { STARTING_CASH, ZAMBIA_TOKENS, formatKwacha } from '../data/zambiaBoard';
-import { HouseRules, PlayerSetupConfig } from '../types/game';
+import { BotDifficulty, HouseRules, PlayerSetupConfig } from '../types/game';
 import { soundManager } from '../utils/sound';
 import { TokenPiece } from './TokenPiece';
 
@@ -13,22 +13,88 @@ interface SetupScreenProps {
 
 const DEFAULT_NAMES = ['Chanda', 'Mutale', 'Bwalya', 'Mwamba', 'Thandiwe', 'Kabwe'];
 
+interface MatchPreset {
+  id: string;
+  label: string;
+  detail: string;
+  players: PlayerSetupConfig[];
+  rules?: Partial<HouseRules>;
+}
+
+const MATCH_PRESETS: MatchPreset[] = [
+  {
+    id: 'classic',
+    label: 'Classic 4',
+    detail: 'You + Easy, Med, Hard',
+    players: [
+      { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
+      { name: 'Mutale', isBot: true, botDifficulty: 'easy', tokenId: ZAMBIA_TOKENS[1].id },
+      { name: 'Bwalya', isBot: true, botDifficulty: 'medium', tokenId: ZAMBIA_TOKENS[2].id },
+      { name: 'Mwamba', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[3].id },
+    ],
+  },
+  {
+    id: 'duel',
+    label: '1v1 Duel',
+    detail: 'You vs Hard Tycoon',
+    players: [
+      { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
+      { name: 'Mwamba', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[1].id },
+    ],
+  },
+  {
+    id: 'tycoon',
+    label: 'Tycoon Table',
+    detail: 'You vs 3 Hard bots',
+    players: [
+      { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
+      { name: 'Mutale', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[1].id },
+      { name: 'Bwalya', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[2].id },
+      { name: 'Thandiwe', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[4].id },
+    ],
+  },
+  {
+    id: 'passplay',
+    label: 'Pass & Play',
+    detail: '2 local players',
+    players: [
+      { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
+      { name: 'Mutale', isBot: false, tokenId: ZAMBIA_TOKENS[1].id },
+    ],
+  },
+];
+
+const DIFFICULTY_OPTIONS: Array<{ value: BotDifficulty; label: string }> = [
+  { value: 'easy', label: 'Easy' },
+  { value: 'medium', label: 'Med' },
+  { value: 'hard', label: 'Hard' },
+];
+
 export const SetupScreen: React.FC<SetupScreenProps> = ({
   hasSavedGame,
   onResumeGame,
   onStartGame,
 }) => {
-  const [players, setPlayers] = useState<PlayerSetupConfig[]>([
-    { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
-    { name: 'Mutale (Bot)', isBot: true, tokenId: ZAMBIA_TOKENS[1].id },
-    { name: 'Bwalya (Bot)', isBot: true, tokenId: ZAMBIA_TOKENS[2].id },
-  ]);
+  const [players, setPlayers] = useState<PlayerSetupConfig[]>(MATCH_PRESETS[0].players);
+  const [activePresetId, setActivePresetId] = useState<string | null>('classic');
+  const [openTokenPickerIdx, setOpenTokenPickerIdx] = useState<number | null>(null);
+  const [previewTokenId, setPreviewTokenId] = useState<string>(ZAMBIA_TOKENS[0].id);
 
   const [rules, setRules] = useState<HouseRules>({
     freeParkingJackpot: true,
     exactGoBonus: false,
     fastStart: false,
   });
+
+  const applyPreset = (preset: MatchPreset) => {
+    soundManager.playUiTick();
+    setPlayers(preset.players.map((p) => ({ ...p })));
+    setActivePresetId(preset.id);
+    setOpenTokenPickerIdx(null);
+    if (preset.rules) {
+      setRules((cur) => ({ ...cur, ...preset.rules }));
+    }
+  };
 
   const addPlayer = () => {
     if (players.length >= 6) return;
@@ -38,216 +104,394 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
     const idx = players.length;
     setPlayers([
       ...players,
-      { name: DEFAULT_NAMES[idx] ?? `Player ${idx + 1}`, isBot: true, tokenId: nextToken.id },
+      {
+        name: DEFAULT_NAMES[idx] ?? `Player ${idx + 1}`,
+        isBot: true,
+        botDifficulty: 'medium',
+        tokenId: nextToken.id,
+      },
     ]);
+    setActivePresetId(null);
   };
 
   const removePlayer = (index: number) => {
     if (players.length <= 2) return;
     soundManager.playUiTick();
     setPlayers(players.filter((_, i) => i !== index));
+    if (openTokenPickerIdx === index) setOpenTokenPickerIdx(null);
+    setActivePresetId(null);
   };
 
   const updatePlayer = (index: number, patch: Partial<PlayerSetupConfig>) => {
     setPlayers(players.map((p, i) => (i === index ? { ...p, ...patch } : p)));
+    setActivePresetId(null);
   };
 
-  const cycleToken = (index: number) => {
-    soundManager.playUiTick();
-    const currentIdx = ZAMBIA_TOKENS.findIndex((t) => t.id === players[index].tokenId);
-    const nextToken = ZAMBIA_TOKENS[(currentIdx + 1) % ZAMBIA_TOKENS.length];
-    updatePlayer(index, { tokenId: nextToken.id });
-  };
+  const previewToken = ZAMBIA_TOKENS.find((t) => t.id === previewTokenId) ?? ZAMBIA_TOKENS[0];
 
   return (
-    <div className="min-h-screen mukwa-table-bg flex flex-col items-center justify-center p-3 sm:p-6">
-      <div className="w-full max-w-2xl bg-[#241912] border border-[#c87d44]/30 rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.65)] overflow-hidden animate-sheet-rise">
-        {/* Engraved Tabletop Header */}
-        <div className="linen-center border-b border-[#3a2b20] px-5 py-4 sm:py-6 text-center relative">
-          <div className="absolute inset-2 border border-[#8c6b48]/25 pointer-events-none rounded-lg" />
-          <p className="text-[11px] font-medium tracking-[0.2em] text-[#6b523b] mb-1.5">
-            Ten Provinces · Kwacha Edition
-          </p>
-          <div className="inline-block bg-[#942622] border border-[#4a1210] px-6 py-1.5 shadow-[0_6px_18px_rgba(35,18,10,0.28)] rounded-[3px]">
-            <div className="border border-[#e6be8a]/50 px-2.5 py-0.5">
-              <h1 className="font-display text-xl sm:text-3xl font-bold tracking-[0.06em] text-[#faf4ea]">
-                Zambia Monopoly
-              </h1>
+    <div className="min-h-dvh mukwa-table-bg flex items-center justify-center p-4 sm:p-6 lg:p-8">
+      <div className="w-full max-w-5xl grid grid-cols-1 lg:grid-cols-[1fr_1.18fr] gap-5 lg:gap-6 lg:items-stretch lg:h-[620px] animate-sheet-rise">
+        {/* ================= LEFT SHOWCASE COLUMN ================= */}
+        <div className="flex flex-col justify-between gap-4 min-h-0">
+          {/* Embossed Linen & Mukwa Crest Card */}
+          <div className="rounded-2xl overflow-hidden border border-[#f5efe6]/12 bg-[#1b130e] shadow-[0_20px_48px_rgba(0,0,0,0.55)]">
+            <div className="linen-center px-6 py-6 sm:py-7 text-center relative border-b border-[#3a2b20]">
+              <div className="absolute inset-2.5 border border-[#8c6b48]/25 pointer-events-none rounded-lg" />
+              <p className="text-[11px] font-medium text-[#5e4733] mb-2">
+                Ten Provinces · Kwacha Edition
+              </p>
+              <div className="inline-block bg-[#942622] border border-[#4a1210] px-6 py-1.5 shadow-[0_6px_16px_rgba(35,18,10,0.28)] rounded-[3px]">
+                <div className="border border-[#e6be8a]/50 px-2.5 py-0.5">
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-[0.04em] text-[#faf4ea]">
+                    Zambia Monopoly
+                  </h1>
+                </div>
+              </div>
+              <p className="mt-3 text-xs text-[#4a392a]">
+                Trade towns, control provinces, and outsmart tiered AI rivals
+              </p>
+            </div>
+
+            {/* Quiet Fact Strip */}
+            <div className="grid grid-cols-3 divide-x divide-[#f5efe6]/8 border-b border-[#f5efe6]/8 text-center py-3">
+              <div>
+                <p className="font-mono-num text-sm font-medium text-[#faf4ea]">40</p>
+                <p className="text-[11px] text-[#8c7b6b]">Spaces</p>
+              </div>
+              <div>
+                <p className="font-mono-num text-sm font-medium text-[#faf4ea]">10</p>
+                <p className="text-[11px] text-[#8c7b6b]">Provinces</p>
+              </div>
+              <div>
+                <p className="font-mono-num text-sm font-medium text-[#faf4ea]">
+                  {formatKwacha(STARTING_CASH)}
+                </p>
+                <p className="text-[11px] text-[#8c7b6b]">Starting cash</p>
+              </div>
+            </div>
+
+            {/* Cast Pewter & Copper Figurine Showcase */}
+            <div className="p-4 space-y-2.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-[#9c8c7c]">Tabletop figurines</span>
+                <span className="text-[#e6d5c3] font-medium">{previewToken.name}</span>
+              </div>
+              <div className="grid grid-cols-6 gap-1.5">
+                {ZAMBIA_TOKENS.map((t) => {
+                  const active = t.id === previewTokenId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        soundManager.playUiTick();
+                        setPreviewTokenId(t.id);
+                      }}
+                      title={t.name}
+                      className={`h-11 rounded-xl border flex items-center justify-center cursor-pointer transition-[background-color,border-color] duration-150 ${
+                        active
+                          ? 'bg-[#2a1d14] border-[#d98a4e]'
+                          : 'bg-[#140e0a] border-[#f5efe6]/8 hover:border-[#f5efe6]/20'
+                      }`}
+                    >
+                      <TokenPiece tokenId={t.id} size="sm" ringColor={t.color} />
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
-          <p className="mt-2 text-xs sm:text-sm text-[#4a392a]">
-            All 10 Provinces · 4 Airports · ZESCO &amp; Kafubu Water · Start with{' '}
-            <span className="font-mono-num font-semibold text-[#1f1610]">{formatKwacha(STARTING_CASH)}</span>
-          </p>
-        </div>
 
-        <div className="p-4 sm:p-6 space-y-5">
+          {/* Resume Saved Match */}
           {hasSavedGame && (
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-[#1d2e23] border border-[#3d7052]/55 rounded-xl p-3.5">
-              <div>
-                <p className="text-sm font-semibold text-[#eaf5ee]">Saved match available</p>
-                <p className="text-xs text-[#a9c7b4] mt-0.5">
-                  Continue your last Zambia Monopoly board right where you stopped.
+            <div className="rounded-2xl bg-[#16241b] border border-[#3d7052]/50 p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[#eaf5ee]">Saved match</p>
+                <p className="text-xs text-[#9cbda8] mt-0.5">
+                  Pick up your last table right where you left off
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   soundManager.unlock();
                   soundManager.playUiTick();
                   onResumeGame();
                 }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 bg-[#236b44] hover:bg-[#2a7d50] text-[#f5efe6] text-xs font-semibold rounded-lg border border-[#6ed198]/25 cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#236b44] hover:bg-[#2a7d50] text-[#faf4ea] text-xs font-semibold shrink-0 cursor-pointer transition-colors"
               >
-                <RotateCcw className="w-4 h-4" strokeWidth={1.6} />
-                Resume match
+                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.7} />
+                Resume
               </button>
             </div>
           )}
 
-          {/* Players Setup */}
-          <div>
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-sm font-medium text-[#e8d9c8]">
-                Players <span className="font-mono-num text-[#a69584]">({players.length}/6)</span>
-              </h2>
+          {/* Quick Presets */}
+          <div className="rounded-2xl bg-[#1b130e] border border-[#f5efe6]/10 p-4 space-y-2.5">
+            <p className="text-xs font-medium text-[#c9b8a6]">Quick presets</p>
+            <div className="grid grid-cols-2 gap-2">
+              {MATCH_PRESETS.map((preset) => {
+                const selected = activePresetId === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={`text-left px-3 py-2.5 rounded-xl border cursor-pointer transition-[background-color,border-color] duration-150 ${
+                      selected
+                        ? 'bg-[#2a1d14] border-[#d98a4e]'
+                        : 'bg-[#140e0a] border-[#f5efe6]/8 hover:border-[#f5efe6]/20'
+                    }`}
+                  >
+                    <p className="text-xs font-medium text-[#faf4ea] leading-tight">
+                      {preset.label}
+                    </p>
+                    <p className="text-[11px] text-[#8c7b6b] mt-0.5 leading-tight">
+                      {preset.detail}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* ================= RIGHT TABLE SETUP COLUMN ================= */}
+        <div className="rounded-2xl bg-[#1b130e] border border-[#f5efe6]/12 shadow-[0_20px_48px_rgba(0,0,0,0.55)] p-4 sm:p-5 flex flex-col justify-between gap-4 min-h-0">
+          {/* Players Roster (fixed-height scroll region on desktop so layout never shifts) */}
+          <div className="flex flex-col flex-1 min-h-0 gap-3">
+            <div className="flex items-center justify-between shrink-0">
+              <div className="flex items-baseline gap-2">
+                <h2 className="font-display text-base font-medium text-[#faf4ea]">Players</h2>
+                <span className="font-mono-num text-xs text-[#8c7b6b]">{players.length}/6</span>
+              </div>
               {players.length < 6 && (
                 <button
+                  type="button"
                   onClick={addPlayer}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 bg-[#2f2118] hover:bg-[#3a291e] text-[#f5efe6] border border-[#f5efe6]/12 rounded-lg cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 bg-[#241912] hover:bg-[#2f2118] text-[#f5efe6] border border-[#f5efe6]/10 rounded-lg cursor-pointer transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5 text-[#d98a4e]" strokeWidth={1.7} /> Add player
+                  <Plus className="w-3.5 h-3.5 text-[#d98a4e]" strokeWidth={1.7} />
+                  Add player
                 </button>
               )}
             </div>
 
-            <div className="space-y-2">
+            <div className="flex-1 min-h-0 overflow-y-auto thin-scroll pr-1 space-y-2">
               {players.map((p, idx) => {
                 const token = ZAMBIA_TOKENS.find((t) => t.id === p.tokenId) ?? ZAMBIA_TOKENS[0];
+                const pickerOpen = openTokenPickerIdx === idx;
+                const diff: BotDifficulty = p.botDifficulty ?? 'medium';
+
                 return (
                   <div
                     key={idx}
-                    className="flex items-center gap-2.5 bg-[#1b130e] border border-[#f5efe6]/10 rounded-xl p-2"
+                    className="rounded-xl bg-[#140e0a] border border-[#f5efe6]/8 p-2 space-y-2"
                   >
-                    <button
-                      type="button"
-                      onClick={() => cycleToken(idx)}
-                      title={`Change figurine (${token.name})`}
-                      className="w-11 h-11 shrink-0 rounded-lg border bg-[#261b14] hover:bg-[#312319] flex items-center justify-center p-1 cursor-pointer transition-colors"
-                      style={{ borderColor: `${token.color}aa` }}
-                    >
-                      <TokenPiece tokenId={token.id} size="md" ringColor={token.color} />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {/* Direct Figurine Picker Trigger */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundManager.playUiTick();
+                          setOpenTokenPickerIdx(pickerOpen ? null : idx);
+                        }}
+                        title={`Choose figurine (${token.name})`}
+                        className={`w-10 h-10 shrink-0 rounded-lg border bg-[#1f1610] hover:bg-[#2a1e16] flex items-center justify-center p-1 cursor-pointer transition-colors ${
+                          pickerOpen ? 'border-[#d98a4e]' : ''
+                        }`}
+                        style={!pickerOpen ? { borderColor: `${token.color}99` } : undefined}
+                      >
+                        <TokenPiece tokenId={token.id} size="sm" ringColor={token.color} />
+                      </button>
 
-                    <div className="flex-1 min-w-0">
+                      {/* Player Name Input */}
                       <input
                         type="text"
                         value={p.name}
                         onChange={(e) => updatePlayer(idx, { name: e.target.value })}
-                        maxLength={20}
-                        className="w-full px-2.5 py-1.5 text-sm font-medium bg-[#241912] text-[#f5efe6] placeholder-[#827162] border border-[#f5efe6]/10 rounded-lg focus:outline-none focus:border-[#c87d44]"
+                        maxLength={18}
+                        className="flex-1 min-w-0 px-2.5 py-2 text-xs sm:text-sm font-medium bg-[#1d140f] text-[#faf4ea] placeholder-[#7c6d5f] border border-[#f5efe6]/8 rounded-lg focus:outline-none focus:border-[#d98a4e]"
                         placeholder={`Player ${idx + 1}`}
                       />
-                      <span className="block text-[11px] text-[#9c8c7c] mt-0.5 pl-0.5">
-                        {token.name}
-                      </span>
+
+                      {/* Human / AI Toggle */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundManager.playUiTick();
+                          updatePlayer(idx, {
+                            isBot: !p.isBot,
+                            botDifficulty: !p.isBot ? (p.botDifficulty ?? 'medium') : undefined,
+                          });
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer shrink-0 transition-colors ${
+                          p.isBot
+                            ? 'bg-[#261b12] border-[#c87d44]/40 text-[#e8be8c]'
+                            : 'bg-[#17281e] border-[#3d7052]/50 text-[#9be0b7]'
+                        }`}
+                      >
+                        {p.isBot ? (
+                          <Bot className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        ) : (
+                          <User className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        )}
+                        <span>{p.isBot ? 'AI' : 'Human'}</span>
+                      </button>
+
+                      {/* Remove Player */}
+                      <button
+                        type="button"
+                        onClick={() => removePlayer(idx)}
+                        disabled={players.length <= 2}
+                        className="p-1.5 text-[#7c6d5f] hover:text-[#e87c74] disabled:opacity-25 cursor-pointer transition-colors shrink-0"
+                        aria-label="Remove player"
+                      >
+                        <Trash2 className="w-4 h-4" strokeWidth={1.6} />
+                      </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundManager.playUiTick();
-                        updatePlayer(idx, { isBot: !p.isBot });
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border cursor-pointer shrink-0 transition-colors ${
-                        p.isBot
-                          ? 'bg-[#2c2015] border-[#c87d44]/40 text-[#e8be8c]'
-                          : 'bg-[#192b21] border-[#3d7052]/50 text-[#9be0b7]'
-                      }`}
-                    >
-                      {p.isBot ? <Bot className="w-3.5 h-3.5" strokeWidth={1.6} /> : <User className="w-3.5 h-3.5" strokeWidth={1.6} />}
-                      {p.isBot ? 'AI' : 'Human'}
-                    </button>
+                    {/* Per-Bot Difficulty Segmented Control */}
+                    {p.isBot && (
+                      <div className="flex items-center justify-between gap-2 pl-12 pr-1">
+                        <span className="text-[11px] text-[#8c7b6b]">
+                          {diff === 'hard'
+                            ? 'Tycoon · hunts monopolies & auctions'
+                            : diff === 'easy'
+                              ? 'Casual · relaxed & forgiving'
+                              : 'Balanced · fair trades & bids'}
+                        </span>
+                        <div className="inline-flex rounded-lg bg-[#1c140f] border border-[#f5efe6]/8 p-0.5 shrink-0">
+                          {DIFFICULTY_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() => {
+                                soundManager.playUiTick();
+                                updatePlayer(idx, { botDifficulty: opt.value });
+                              }}
+                              className={`px-2 py-0.5 text-[11px] font-medium rounded-md cursor-pointer transition-colors ${
+                                diff === opt.value
+                                  ? opt.value === 'hard'
+                                    ? 'bg-[#942622] text-[#faf4ea]'
+                                    : opt.value === 'medium'
+                                      ? 'bg-[#c47438] text-[#170f0a]'
+                                      : 'bg-[#2a3b31] text-[#d9f0e2]'
+                                  : 'text-[#8c7b6b] hover:text-[#e8d9c8]'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
-                    <button
-                      type="button"
-                      onClick={() => removePlayer(idx)}
-                      disabled={players.length <= 2}
-                      className="p-1.5 text-[#8a7a6a] hover:text-[#e87c74] disabled:opacity-25 cursor-pointer transition-colors"
-                      aria-label="Remove player"
-                    >
-                      <Trash2 className="w-4 h-4" strokeWidth={1.6} />
-                    </button>
+                    {/* Inline 6-Figurine Picker Strip */}
+                    {pickerOpen && (
+                      <div className="grid grid-cols-6 gap-1.5 pt-1.5 border-t border-[#f5efe6]/8">
+                        {ZAMBIA_TOKENS.map((t) => {
+                          const isSelected = p.tokenId === t.id;
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onClick={() => {
+                                soundManager.playUiTick();
+                                updatePlayer(idx, { tokenId: t.id });
+                                setPreviewTokenId(t.id);
+                                setOpenTokenPickerIdx(null);
+                              }}
+                              title={t.name}
+                              className={`h-10 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+                                isSelected
+                                  ? 'bg-[#2a1d14] border-[#d98a4e]'
+                                  : 'bg-[#1b130e] border-[#f5efe6]/8 hover:border-[#f5efe6]/20'
+                              }`}
+                            >
+                              <TokenPiece tokenId={t.id} size="xs" ringColor={t.color} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 );
               })}
             </div>
-            <p className="text-xs text-[#9a8a7a] mt-2">
-              Select any figurine to cycle through Fish Eagle, Copper Ingot, Ngoma Drum, Safari 4x4, Zambezi Boat, and Proflight Jet.
-            </p>
           </div>
 
-          {/* House Rules */}
-          <div>
-            <h2 className="text-sm font-medium text-[#e8d9c8] mb-2.5">Table rules</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <label className="flex items-start gap-2.5 bg-[#1b130e] border border-[#f5efe6]/10 hover:border-[#c87d44]/45 rounded-xl p-3 cursor-pointer transition-colors">
-                <input
-                  type="checkbox"
-                  checked={rules.freeParkingJackpot}
-                  onChange={(e) => setRules({ ...rules, freeParkingJackpot: e.target.checked })}
-                  className="mt-0.5 accent-[#c87d44]"
-                />
-                <div>
-                  <span className="block text-xs font-medium text-[#f5efe6]">Free Parking pot</span>
-                  <span className="block text-[11px] text-[#9c8c7c] mt-0.5">
-                    Taxes and fines collect in Free Parking.
-                  </span>
-                </div>
-              </label>
-
-              <label className="flex items-start gap-2.5 bg-[#1b130e] border border-[#f5efe6]/10 hover:border-[#c87d44]/45 rounded-xl p-3 cursor-pointer transition-colors">
-                <input
-                  type="checkbox"
-                  checked={rules.exactGoBonus}
-                  onChange={(e) => setRules({ ...rules, exactGoBonus: e.target.checked })}
-                  className="mt-0.5 accent-[#c87d44]"
-                />
-                <div>
-                  <span className="block text-xs font-medium text-[#f5efe6]">K4,000 exact GO</span>
-                  <span className="block text-[11px] text-[#9c8c7c] mt-0.5">
-                    Double salary for landing right on GO.
-                  </span>
-                </div>
-              </label>
-
-              <label className="flex items-start gap-2.5 bg-[#1b130e] border border-[#f5efe6]/10 hover:border-[#c87d44]/45 rounded-xl p-3 cursor-pointer transition-colors">
-                <input
-                  type="checkbox"
-                  checked={rules.fastStart}
-                  onChange={(e) => setRules({ ...rules, fastStart: e.target.checked })}
-                  className="mt-0.5 accent-[#c87d44]"
-                />
-                <div>
-                  <span className="block text-xs font-medium text-[#f5efe6]">Fast start</span>
-                  <span className="block text-[11px] text-[#9c8c7c] mt-0.5">
-                    Each player begins with two random towns.
-                  </span>
-                </div>
-              </label>
+          {/* Compact Table Rules & Primary Start Button pinned cleanly at bottom */}
+          <div className="space-y-4 shrink-0">
+            <div className="space-y-2.5 pt-3 border-t border-[#f5efe6]/8">
+              <h2 className="text-xs font-medium text-[#c9b8a6]">Table rules</h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {[
+                  {
+                    key: 'freeParkingJackpot' as const,
+                    title: 'Free Parking pot',
+                    desc: 'Taxes collect in center',
+                  },
+                  {
+                    key: 'exactGoBonus' as const,
+                    title: 'K4,000 exact GO',
+                    desc: 'Double salary on GO',
+                  },
+                  {
+                    key: 'fastStart' as const,
+                    title: 'Fast start',
+                    desc: 'Start with 2 towns',
+                  },
+                ].map((rule) => {
+                  const checked = rules[rule.key];
+                  return (
+                    <button
+                      key={rule.key}
+                      type="button"
+                      onClick={() => {
+                        soundManager.playUiTick();
+                        setRules((cur) => ({ ...cur, [rule.key]: !cur[rule.key] }));
+                      }}
+                      className={`text-left px-3 py-2.5 rounded-xl border cursor-pointer transition-[background-color,border-color] duration-150 ${
+                        checked
+                          ? 'bg-[#261b13] border-[#d98a4e]/70'
+                          : 'bg-[#140e0a] border-[#f5efe6]/8 hover:border-[#f5efe6]/18'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-medium text-[#f5efe6]">{rule.title}</span>
+                        <span
+                          className={`w-4 h-4 rounded-md border flex items-center justify-center shrink-0 transition-colors ${
+                            checked
+                              ? 'bg-[#c47438] border-[#c47438] text-[#170f0a]'
+                              : 'border-[#f5efe6]/20'
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3" strokeWidth={2.4} />}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#8c7b6b] mt-0.5">{rule.desc}</p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
 
-          <button
-            onClick={() => {
-              soundManager.unlock();
-              soundManager.playUiTick();
-              onStartGame(players, rules);
-            }}
-            className="w-full py-3.5 bg-[#c47438] hover:bg-[#d48244] active:scale-[0.99] text-[#170f0a] font-semibold text-sm tracking-wide rounded-xl shadow-[0_8px_24px_rgba(0,0,0,0.4)] flex items-center justify-center gap-2 cursor-pointer transition-[background-color,transform] duration-150"
-          >
-            <Play className="w-4 h-4 fill-current" />
-            Deal board &amp; start game
-          </button>
+            {/* Primary Start Button */}
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.playUiTick();
+                onStartGame(players, rules);
+              }}
+              className="w-full py-3 bg-[#f2e8da] hover:bg-[#faf4ea] active:scale-[0.99] text-[#170f0a] font-semibold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-[background-color,transform] duration-150"
+            >
+              <Play className="w-4 h-4 fill-current" />
+              Start match
+            </button>
+          </div>
         </div>
       </div>
     </div>
