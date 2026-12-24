@@ -34,6 +34,36 @@ export interface PublicRoomSummary {
   createdAt: number;
 }
 
+export type OnlineActionBroadcast =
+  | {
+      seq: number;
+      kind: 'roll';
+      playerId: string;
+      dice: [number, number];
+      fromPos: number;
+      toPos: number;
+      steps: number;
+      passedGo: boolean;
+      stayedInJail: boolean;
+      sentToJail: boolean;
+      /** 1 = Double, 2 = Second Double, 3 = Third Double (Jail), 0 = not doubles */
+      doublesStreak?: number;
+      /** Space from which the police car escorts the player to Jail (Space 10) */
+      jailFromPos?: number | null;
+      landedOnDeck: 'chance' | 'chest' | null;
+    }
+  | {
+      seq: number;
+      kind: 'card';
+      playerId: string;
+      cardId: string;
+      fromPos: number;
+      toPos: number;
+      direction: 'forward' | 'backward' | 'jail' | 'none';
+      steps: number;
+      passedGo: boolean;
+    };
+
 export interface RoomSnapshot {
   code: string;
   visibility: RoomVisibility;
@@ -43,12 +73,14 @@ export interface RoomSnapshot {
   rules: HouseRules;
   gameState: GameState | null;
   chat: ChatMessage[];
-  /** Present when a roll animation is broadcast to all clients */
+  /** Present when a roll animation is broadcast to all clients (legacy) */
   lastRollBroadcast?: {
     seq: number;
     playerId: string;
     dice: [number, number];
   } | null;
+  /** Detailed action broadcast for synchronized online dice, token hop/glide & card animations */
+  lastActionBroadcast?: OnlineActionBroadcast | null;
 }
 
 export interface OnlineClientSnapshot extends RoomSnapshot {

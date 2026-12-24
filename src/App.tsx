@@ -47,6 +47,7 @@ import {
   dismissPendingTrade,
   endTurn,
   executeTrade,
+  getCardMovePlan,
   hasFullColorSet,
   mortgageProperty,
   passAuction,
@@ -62,6 +63,7 @@ import {
 } from './engine/gameEngine';
 import { getRoomCodeFromUrl, useOnlineRoom } from './online/useOnlineRoom';
 import { ColorGroup, GameState, HouseRules, PlayerSetupConfig, TabletopNotice } from './types/game';
+import type { OnlineActionBroadcast } from './types/online';
 import { soundManager } from './utils/sound';
 import { clearSavedGameState, loadGameState, saveGameState } from './utils/storage';
 
@@ -124,7 +126,10 @@ export function App() {
   );
 
   const [localGameState, setGameState] = useState<GameState | null>(null);
-  const gameState = isOnlinePlaying ? online.room!.gameState! : localGameState;
+  const [displayedOnlineState, setDisplayedOnlineState] = useState<GameState | null>(null);
+  const gameState = isOnlinePlaying
+    ? (displayedOnlineState ?? online.room!.gameState!)
+    : localGameState;
 
   const [hasSavedGame, setHasSavedGame] = useState<boolean>(() => Boolean(loadGameState()));
   const [sfxEnabled, setSfxEnabled] = useState<boolean>(() => soundManager.sfxEnabled);
@@ -133,8 +138,9 @@ export function App() {
   const [viewMode, setViewMode] = useState<BoardViewMode>(() => loadViewMode());
   const [speedMultiplier, setSpeedMultiplier] = useState<1 | 2>(1);
 
-  // Physics dice, weighted token hops, 3D camera swoops, flying cards & tabletop event slip states
+  // Physics dice, weighted token hops/glides, 3D camera swoops, flying/dismissing cards & tabletop event slip states
   const [isAnimatingRoll, setIsAnimatingRoll] = useState(false);
+  const [isDismissingCard, setIsDismissingCard] = useState(false);
   const [diceOverlay, setDiceOverlay] = useState<ActiveDiceOverlay | null>(null);
   const [movingToken, setMovingToken] = useState<MovingTokenState | null>(null);
   const [cameraFocusPos, setCameraFocusPos] = useState<number | null>(null);
@@ -143,6 +149,7 @@ export function App() {
   const [landingSpaceId, setLandingSpaceId] = useState<number | null>(null);
   const [activeNotice, setActiveNotice] = useState<TabletopNotice | null>(null);
   const [passGoPopKey, setPassGoPopKey] = useState<number | null>(null);
+  const [onlineNameDraft, setOnlineNameDraft] = useState<string>(online.nickname);
 
   const [selectedSpaceId, setSelectedSpaceId] = useState<number | null>(null);
   const [showProperties, setShowProperties] = useState(false);
@@ -159,9 +166,15 @@ export function App() {
   const [cashDeltas, setCashDeltas] = useState<Record<string, { amount: number; key: number }>>({});
   const prevCashRef = useRef<Record<string, number>>({});
   const lastNoticeSeqRef = useRef<number>(0);
-  const lastOnlineRollSeqRef = useRef<number>(0);
+  const lastOnlineActionSeqRef = useRef<number>(0);
+  const pendingOnlineStateRef = useRef<GameState | null>(null);
+  const isOnlineAnimatingRef = useRef<boolean>(false);
   const animSessionRef = useRef(0);
   const speedRef = useRef<1 | 2>(1);
+
+  useEffect(() => {
+    setOnlineNameDraft(online.nickname);
+  }, [online.nickname]);
 
   // Auto-join an online room if opened via a shareable ?room=CODE invite link
   useEffect(() => {
@@ -172,30 +185,293 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Synchronized 3D dice animation for online rolls broadcast from the Durable Object
+  /**
+   * Reusable token path choreographer:
+   *  - Normal rolls & short card moves (<= 5 spaces): weighted step-by-step hops
+   *  - Far card advances (>= 6 spaces): smooth continuous perimeter glide around corners
+   *  - Triggers the +K2,000 GO pop & sound right as the token crosses Space 0
+   */
+  const animateTokenPath = useCallback(
+    async (
+      sessionId: number,
+      playerId: string,
+      fromPos: number,
+      direction: 'forward' | 'backward',
+      steps: number,
+      opts?: { triggerGoPop?: boolean; forceHop?: boolean },
+    ): Promise<boolean> => {
+      if (steps <= 0) return true;
+      const spd = speedRef.current;
+      const useGlide = !opts?.forceHop && steps >= 6;
+      const stepDelta = direction === 'backward' ? -1 : 1;
+      let currentPos = fromPos;
+
+      setCameraFocusPos(currentPos);
+      await wait(Math.round((useGlide ? 180 : 220) / spd));
+      if (animSessionRef.current !== sessionId) return false;
+
+      if (useGlide) {
+        const stepMs = Math.round(Math.max(52, Math.min(92, 1320 / steps)) / spd);
+        for (let step = 1; step <= steps; step++) {
+          const nextPos = (currentPos + stepDelta + 40) % 40;
+          setMovingToken({
+            playerId,
+            displayPos: nextPos,
+            fromPos: currentPos,
+            stepKey: Date.now() + step,
+            hopDurationMs: stepMs,
+            mode: 'glide',
+          });
+          setCameraFocusPos(nextPos);
+          setLandingSpaceId(nextPos);
+
+          if (direction === 'forward' && nextPos === 0 && opts?.triggerGoPop !== false) {
+            const popId = Date.now();
+            setPassGoPopKey(popId);
+            soundManager.play('go');
+            window.setTimeout(() => {
+              setPassGoPopKey((cur) => (cur === popId ? null : cur));
+            }, 1500);
+          }
+
+          currentPos = nextPos;
+          await wait(stepMs);
+          if (animSessionRef.current !== sessionId) return false;
+        }
+        soundManager.playHop(steps, true);
+        return true;
+      }
+
+      const hopMs = Math.round(340 / spd);
+      for (let step = 1; step <= steps; step++) {
+        const nextPos = (currentPos + stepDelta + 40) % 40;
+        const isFinal = step === steps;
+        setMovingToken({
+          playerId,
+          displayPos: nextPos,
+          fromPos: currentPos,
+          stepKey: Date.now() + step,
+          hopDurationMs: hopMs,
+          mode: 'hop',
+        });
+        setCameraFocusPos(nextPos);
+        setLandingSpaceId(nextPos);
+        soundManager.playHop(step, isFinal);
+
+        if (direction === 'forward' && nextPos === 0 && opts?.triggerGoPop !== false) {
+          const popId = Date.now();
+          setPassGoPopKey(popId);
+          soundManager.play('go');
+          window.setTimeout(() => {
+            setPassGoPopKey((cur) => (cur === popId ? null : cur));
+          }, 1500);
+        }
+
+        currentPos = nextPos;
+        await wait(hopMs);
+        if (animSessionRef.current !== sessionId) return false;
+      }
+      return true;
+    },
+    [],
+  );
+
+  /**
+   * Police Cruiser Escort to Jail (Space 10):
+   * Glides along the shortest board perimeter around corners (never cutting across the center,
+   * never paying GO) with flashing red/blue roof lights and a short muted siren chirp.
+   */
+  const animatePoliceEscort = useCallback(
+    async (sessionId: number, playerId: string, fromPos: number): Promise<boolean> => {
+      const spd = speedRef.current;
+      const forwardSteps = (10 - fromPos + 40) % 40;
+      const backwardSteps = (fromPos - 10 + 40) % 40;
+      const direction: 'forward' | 'backward' =
+        forwardSteps <= backwardSteps ? 'forward' : 'backward';
+      const steps = Math.min(forwardSteps, backwardSteps);
+      const stepDelta = direction === 'backward' ? -1 : 1;
+
+      soundManager.playPoliceSiren();
+      setCameraFocusPos(fromPos);
+      setMovingToken({
+        playerId,
+        displayPos: fromPos,
+        fromPos,
+        stepKey: Date.now(),
+        hopDurationMs: Math.round(140 / spd),
+        mode: 'police',
+      });
+      await wait(Math.round(320 / spd));
+      if (animSessionRef.current !== sessionId) return false;
+
+      if (steps > 0) {
+        let currentPos = fromPos;
+        const stepMs = Math.round(Math.max(58, Math.min(95, 1450 / steps)) / spd);
+        for (let step = 1; step <= steps; step++) {
+          const nextPos = (currentPos + stepDelta + 40) % 40;
+          setMovingToken({
+            playerId,
+            displayPos: nextPos,
+            fromPos: currentPos,
+            stepKey: Date.now() + step,
+            hopDurationMs: stepMs,
+            mode: 'police',
+          });
+          setCameraFocusPos(nextPos);
+          setLandingSpaceId(nextPos);
+          currentPos = nextPos;
+          await wait(stepMs);
+          if (animSessionRef.current !== sessionId) return false;
+        }
+      }
+
+      await wait(Math.round(280 / spd));
+      return animSessionRef.current === sessionId;
+    },
+    [],
+  );
+
+  // Synchronized full tabletop animation queue for online play (dice -> hops/glides -> police escort -> card dismiss)
+  const playOnlineAction = useCallback(
+    async (action: OnlineActionBroadcast) => {
+      const sessionId = ++animSessionRef.current;
+      const spd = speedRef.current;
+      isOnlineAnimatingRef.current = true;
+
+      if (action.kind === 'roll') {
+        const rollKey = Date.now();
+        const isThirdDouble = (action.doublesStreak ?? 0) >= 3;
+        setIsAnimatingRoll(true);
+        setActiveNotice(null);
+
+        setDiceOverlay({
+          values: action.dice,
+          phase: 'rolling',
+          rollKey,
+          throwVector: null,
+          doublesStreak: action.doublesStreak,
+        });
+        soundManager.playDiceRoll(spd);
+        await wait(Math.round(1150 / spd));
+        if (animSessionRef.current !== sessionId) return;
+
+        setDiceOverlay({
+          values: action.dice,
+          phase: 'settled',
+          rollKey,
+          throwVector: null,
+          doublesStreak: action.doublesStreak,
+        });
+        await wait(Math.round((isThirdDouble ? 1450 : 1000) / spd));
+        if (animSessionRef.current !== sessionId) return;
+
+        setDiceOverlay(null);
+
+        if (!action.stayedInJail && action.steps > 0) {
+          const ok = await animateTokenPath(
+            sessionId,
+            action.playerId,
+            action.fromPos,
+            'forward',
+            action.steps,
+            { triggerGoPop: action.passedGo, forceHop: true },
+          );
+          if (!ok) return;
+
+          await wait(Math.round(420 / spd));
+          if (animSessionRef.current !== sessionId) return;
+
+          if (action.landedOnDeck) {
+            setCameraFocusPos(null);
+            setMovingToken(null);
+            setFlyingCardDeck(action.landedOnDeck);
+            soundManager.playCardFlip();
+            await wait(Math.round(480 / spd));
+            if (animSessionRef.current !== sessionId) return;
+            setFlyingCardDeck(null);
+          }
+        }
+
+        if (action.sentToJail) {
+          const escortStart = action.jailFromPos ?? action.fromPos;
+          const ok = await animatePoliceEscort(sessionId, action.playerId, escortStart);
+          if (!ok) return;
+        }
+      } else if (action.kind === 'card') {
+        setActiveNotice(null);
+        setIsDismissingCard(true);
+        soundManager.playCardFlip();
+        await wait(Math.round(290 / spd));
+        if (animSessionRef.current !== sessionId) return;
+
+        setIsDismissingCard(false);
+        setIsAnimatingRoll(true);
+
+        if (action.direction === 'jail') {
+          const ok = await animatePoliceEscort(sessionId, action.playerId, action.fromPos);
+          if (!ok) return;
+        } else if (
+          (action.direction === 'forward' || action.direction === 'backward') &&
+          action.steps > 0
+        ) {
+          const ok = await animateTokenPath(
+            sessionId,
+            action.playerId,
+            action.fromPos,
+            action.direction,
+            action.steps,
+            { triggerGoPop: action.passedGo },
+          );
+          if (!ok) return;
+
+          await wait(Math.round(400 / spd));
+          if (animSessionRef.current !== sessionId) return;
+        }
+      }
+
+      setCameraFocusPos(null);
+      setCameraEffect('none');
+      setMovingToken(null);
+      setIsDismissingCard(false);
+      setIsAnimatingRoll(false);
+      isOnlineAnimatingRef.current = false;
+      if (pendingOnlineStateRef.current) {
+        setDisplayedOnlineState(pendingOnlineStateRef.current);
+      }
+    },
+    [animateTokenPath, animatePoliceEscort],
+  );
+
+  // Buffer incoming online GameState snapshots so dice & token choreography always play cleanly
   useEffect(() => {
-    const rollEv = online.room?.lastRollBroadcast;
-    if (!isOnlinePlaying || !rollEv || rollEv.seq === lastOnlineRollSeqRef.current) return;
-    lastOnlineRollSeqRef.current = rollEv.seq;
+    if (!isOnlinePlaying || !online.room?.gameState) {
+      setDisplayedOnlineState(null);
+      pendingOnlineStateRef.current = null;
+      lastOnlineActionSeqRef.current = 0;
+      isOnlineAnimatingRef.current = false;
+      return;
+    }
 
-    const rollKey = Date.now();
-    const spd = speedRef.current;
-    setDiceOverlay({ values: rollEv.dice, phase: 'rolling', rollKey, throwVector: null });
-    soundManager.playDiceRoll(spd);
+    const incomingGs = online.room.gameState;
+    const action = online.room.lastActionBroadcast ?? null;
+    pendingOnlineStateRef.current = incomingGs;
 
-    const t1 = window.setTimeout(() => {
-      setDiceOverlay({ values: rollEv.dice, phase: 'settled', rollKey, throwVector: null });
-    }, Math.round(950 / spd));
+    if (!displayedOnlineState) {
+      lastOnlineActionSeqRef.current = action?.seq ?? 0;
+      setDisplayedOnlineState(incomingGs);
+      return;
+    }
 
-    const t2 = window.setTimeout(() => {
-      setDiceOverlay((cur) => (cur?.rollKey === rollKey ? null : cur));
-    }, Math.round(1850 / spd));
+    if (action && action.seq > lastOnlineActionSeqRef.current) {
+      lastOnlineActionSeqRef.current = action.seq;
+      void playOnlineAction(action);
+      return;
+    }
 
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [isOnlinePlaying, online.room?.lastRollBroadcast?.seq]);
+    if (!isOnlineAnimatingRef.current) {
+      setDisplayedOnlineState(incomingGs);
+    }
+  }, [isOnlinePlaying, online.room, displayedOnlineState, playOnlineAction]);
 
   // Track unread chat messages when drawer is closed
   const onlineChatCount = online.room?.chat.length ?? 0;
@@ -295,14 +571,14 @@ export function App() {
     soundManager.play(ev);
   }, [gameState?.lastEvent?.seq]);
 
-  // Show non-blocking Tabletop Event Slip over board center (~2.2s at 1x)
+  // Show non-blocking Tabletop Event Slip over board center (~3.2s at 1x so it's unhurried & readable)
   useEffect(() => {
     const notice = gameState?.lastNotice;
     if (!notice || notice.seq === lastNoticeSeqRef.current) return;
     lastNoticeSeqRef.current = notice.seq;
     setActiveNotice(notice);
 
-    const holdMs = Math.round(2200 / speedRef.current);
+    const holdMs = Math.round(3200 / speedRef.current);
     const timer = window.setTimeout(() => {
       setActiveNotice((cur) => (cur?.seq === notice.seq ? null : cur));
     }, holdMs);
@@ -363,70 +639,67 @@ export function App() {
       const d2 = Math.floor(Math.random() * 6) + 1;
       const total = d1 + d2;
       const isDoubles = d1 === d2;
+      const doublesStreak = !player.inJail && isDoubles ? player.doublesCount + 1 : 0;
+      const tripleDoublesJail = doublesStreak >= 3;
       const rollKey = Date.now();
 
       // 1. Physics 3D dice toss & impact-synced wooden clatter (~1.2s)
-      setDiceOverlay({ values: [d1, d2], phase: 'rolling', rollKey, throwVector: throwVector ?? null });
+      setDiceOverlay({
+        values: [d1, d2],
+        phase: 'rolling',
+        rollKey,
+        throwVector: throwVector ?? null,
+        doublesStreak,
+      });
       soundManager.playDiceRoll(spd);
       await wait(Math.round(1200 / spd));
       if (animSessionRef.current !== sessionId) return;
 
-      // 2. Pop face-on & hold ~1.1s so the rolled pips are unmistakable
-      setDiceOverlay({ values: [d1, d2], phase: 'settled', rollKey, throwVector: throwVector ?? null });
-      await wait(Math.round(1100 / spd));
+      // 2. Pop face-on & hold (~1.1s normally, ~1.45s on Third Double -> Jail so callout is unmistakable)
+      setDiceOverlay({
+        values: [d1, d2],
+        phase: 'settled',
+        rollKey,
+        throwVector: throwVector ?? null,
+        doublesStreak,
+      });
+      await wait(Math.round((tripleDoublesJail ? 1450 : 1100) / spd));
       if (animSessionRef.current !== sessionId) return;
 
       setDiceOverlay(null);
 
     const staysInJail = player.inJail && !isDoubles && player.jailTurns < 2;
-    const tripleDoublesJail = !player.inJail && isDoubles && player.doublesCount + 1 >= 3;
     const forcedJailCantAfford =
       player.inJail && !isDoubles && player.jailTurns >= 2 && player.cash < JAIL_BAIL;
 
-    if (!staysInJail && !tripleDoublesJail && !forcedJailCantAfford) {
+    if (tripleDoublesJail) {
+      const ok = await animatePoliceEscort(sessionId, player.id, player.position);
+      if (!ok) return;
+    } else if (!staysInJail && !forcedJailCantAfford) {
       // 3. Crisp zoom-in + 6° tilt & unhurried weighted 340ms hops
-      const hopMs = Math.round(340 / spd);
-      let currentPos = player.position;
+      const ok = await animateTokenPath(
+        sessionId,
+        player.id,
+        player.position,
+        'forward',
+        total,
+        { triggerGoPop: true, forceHop: true },
+      );
+      if (!ok) return;
 
-      setCameraFocusPos(currentPos);
-      await wait(Math.round(240 / spd));
-      if (animSessionRef.current !== sessionId) return;
-
-      for (let step = 1; step <= total; step++) {
-        const nextPos = (currentPos + 1) % 40;
-        const isFinal = step === total;
-        setMovingToken({
-          playerId: player.id,
-          displayPos: nextPos,
-          fromPos: currentPos,
-          stepKey: Date.now() + step,
-          hopDurationMs: hopMs,
-        });
-        setCameraFocusPos(nextPos);
-        setLandingSpaceId(nextPos);
-        soundManager.playHop(step, isFinal);
-
-        if (nextPos === 0) {
-          const popId = Date.now();
-          setPassGoPopKey(popId);
-          soundManager.play('go');
-          window.setTimeout(() => {
-            setPassGoPopKey((cur) => (cur === popId ? null : cur));
-          }, 1500);
-        }
-
-        currentPos = nextPos;
-        await wait(hopMs);
-        if (animSessionRef.current !== sessionId) return;
-      }
+      const finalPos = (player.position + total) % 40;
 
       // 4. Readable landing beat while zoomed in
       await wait(Math.round(520 / spd));
       if (animSessionRef.current !== sessionId) return;
 
-      // 4b. If landing on Chance or Community Chest, lift & flip a 3D card right off its deck!
-      const landedSpace = ZAMBIA_BOARD[currentPos];
-      if (landedSpace.type === 'chance' || landedSpace.type === 'chest') {
+      // 4b. Landing on Go to Jail -> Police cruiser glides them around the perimeter to Space 10!
+      const landedSpace = ZAMBIA_BOARD[finalPos];
+      if (landedSpace.type === 'gotojail') {
+        const escortOk = await animatePoliceEscort(sessionId, player.id, finalPos);
+        if (!escortOk) return;
+      } else if (landedSpace.type === 'chance' || landedSpace.type === 'chest') {
+        // 4c. If landing on Chance or Community Chest, lift & flip a 3D card right off its deck!
         setCameraFocusPos(null);
         setMovingToken(null);
         setFlyingCardDeck(landedSpace.type);
@@ -443,7 +716,78 @@ export function App() {
     setMovingToken(null);
     setIsAnimatingRoll(false);
     setGameState((prev) => (prev ? rollDiceAndMove(prev, [d1, d2]) : prev));
-  }, []);
+  }, [animateTokenPath, animatePoliceEscort]);
+
+  /**
+   * Unhurried Chance / Community Chest Card Resolution Choreography:
+   *  1. Card smoothly dismisses downward first (zero animations while card is still up)
+   *  2. Movement cards hop (<= 5 spaces) or smoothly glide around the perimeter (>= 6 spaces),
+   *     always moving forward on advances and visibly paying GO when crossing Space 0;
+   *     Jail cards dispatch the police cruiser around the perimeter to Space 10.
+   *  3. Commit resolved state so landing modals, notices, and cash deltas appear cleanly after arrival
+   */
+  const executeAnimatedCardResolve = useCallback(
+    async (snapshot: GameState) => {
+      if (snapshot.phase !== 'ACTION_CARD' || !snapshot.activeCard) return;
+      const player = snapshot.players[snapshot.currentPlayerIndex];
+      if (!player || player.bankrupt) return;
+
+      const sessionId = ++animSessionRef.current;
+      const spd = speedRef.current;
+      const card = snapshot.activeCard;
+
+      setActiveNotice(null);
+      setIsDismissingCard(true);
+      soundManager.playCardFlip();
+      await wait(Math.round(290 / spd));
+      if (animSessionRef.current !== sessionId) return;
+
+      setIsDismissingCard(false);
+      setIsAnimatingRoll(true);
+
+      const plan = getCardMovePlan(player.position, card);
+      if (plan && plan.direction === 'jail') {
+        const ok = await animatePoliceEscort(sessionId, player.id, plan.fromPos);
+        if (!ok) return;
+      } else if (
+        plan &&
+        (plan.direction === 'forward' || plan.direction === 'backward') &&
+        plan.steps > 0
+      ) {
+        const ok = await animateTokenPath(
+          sessionId,
+          player.id,
+          plan.fromPos,
+          plan.direction,
+          plan.steps,
+          { triggerGoPop: plan.passesGo },
+        );
+        if (!ok) return;
+
+        await wait(Math.round(420 / spd));
+        if (animSessionRef.current !== sessionId) return;
+
+        // If moving back 3 spaces landed on Community Chest (e.g. Space 36 -> Space 33), flip next card!
+        const landedSpace = ZAMBIA_BOARD[plan.toPos];
+        if (landedSpace.type === 'chance' || landedSpace.type === 'chest') {
+          setCameraFocusPos(null);
+          setMovingToken(null);
+          setFlyingCardDeck(landedSpace.type);
+          soundManager.playCardFlip();
+          await wait(Math.round(480 / spd));
+          if (animSessionRef.current !== sessionId) return;
+          setFlyingCardDeck(null);
+        }
+      }
+
+      setCameraFocusPos(null);
+      setCameraEffect('none');
+      setMovingToken(null);
+      setIsAnimatingRoll(false);
+      setGameState((prev) => (prev ? resolveActiveCard(prev) : prev));
+    },
+    [animateTokenPath, animatePoliceEscort],
+  );
 
   // Autonomous bot loop (local games only — online bots run authoritatively on Cloudflare DO alarms)
   useEffect(() => {
@@ -475,15 +819,13 @@ export function App() {
 
     const spd = speedRef.current;
     const baseDelay =
-      gameState.phase === 'ROLL'
-        ? 1350
-        : gameState.phase === 'BUY_OR_AUCTION'
-          ? 1450
-          : gameState.phase === 'ACTION_CARD'
-            ? 1750
-            : gameState.phase === 'AUCTION'
-              ? 950
-              : 1200;
+      gameState.phase === 'ACTION_CARD'
+        ? 2800
+        : gameState.phase === 'ROLL' || gameState.phase === 'BUY_OR_AUCTION'
+          ? 2200
+          : gameState.phase === 'AUCTION'
+            ? 1200
+            : 1800;
 
     const timer = window.setTimeout(() => {
       if (currentPlayer.isBot && gameState.phase === 'ROLL') {
@@ -502,6 +844,11 @@ export function App() {
         return;
       }
 
+      if (currentPlayer.isBot && gameState.phase === 'ACTION_CARD' && gameState.activeCard) {
+        void executeAnimatedCardResolve(gameState);
+        return;
+      }
+
       setGameState((prev) => {
         if (!prev) return prev;
         const next = runBotStep(prev);
@@ -510,11 +857,13 @@ export function App() {
     }, Math.round(baseDelay / spd));
 
     return () => window.clearTimeout(timer);
-  }, [gameState, isAnimatingRoll, activeNotice, executeAnimatedRoll]);
+  }, [gameState, isAnimatingRoll, activeNotice, executeAnimatedRoll, executeAnimatedCardResolve]);
 
   const cancelAnimations = () => {
     animSessionRef.current += 1;
+    isOnlineAnimatingRef.current = false;
     setIsAnimatingRoll(false);
+    setIsDismissingCard(false);
     setDiceOverlay(null);
     setMovingToken(null);
     setCameraFocusPos(null);
@@ -757,6 +1106,7 @@ export function App() {
           room={online.room}
           connectionState={online.connectionState}
           error={online.error}
+          onChangeNickname={online.setNickname}
           onSend={online.send}
           onLeave={online.leaveRoom}
         />
@@ -1669,6 +2019,45 @@ export function App() {
                   {isOnlinePlaying ? `Online room · ${online.room?.code}` : 'Match'}
                 </p>
 
+                {isOnlinePlaying && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = onlineNameDraft.trim().slice(0, 18);
+                      if (!clean) return;
+                      soundManager.playUiTick();
+                      online.setNickname(clean);
+                      online.send({ type: 'UPDATE_SEAT', name: clean });
+                    }}
+                    className="rounded-xl bg-[#1b130e] border border-[#f5efe6]/10 p-2.5 space-y-1.5"
+                  >
+                    <label
+                      htmlFor="ingame-online-nickname"
+                      className="block text-[11px] text-[#a69584]"
+                    >
+                      Your online nickname
+                    </label>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="ingame-online-nickname"
+                        type="text"
+                        value={onlineNameDraft}
+                        onChange={(e) => setOnlineNameDraft(e.target.value)}
+                        maxLength={18}
+                        placeholder="Enter nickname"
+                        className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#120c08] border border-[#f5efe6]/12 text-xs text-[#faf4ea] placeholder-[#7c6d5f] focus:outline-none focus:border-[#d98a4e]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={!onlineNameDraft.trim()}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#c47438] hover:bg-[#d48244] disabled:opacity-40 text-[#170f0a] font-semibold text-xs cursor-pointer transition-colors shrink-0"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </form>
+                )}
+
                 {isOnlinePlaying && online.room?.isHost && disconnectedSeatByPlayerId.size > 0 && (
                   <div className="space-y-1.5">
                     {Array.from(disconnectedSeatByPlayerId).map((pid) => {
@@ -1732,10 +2121,11 @@ export function App() {
       )}
 
       {/* ================= GAMEPLAY OVERLAY MODALS ================= */}
-      {!isAnimatingRoll && !flyingCardDeck && (
+      {((!isAnimatingRoll && !flyingCardDeck && !diceOverlay) || isDismissingCard) && (
         <ActionModals
           state={gameState}
           localPlayerId={localPlayerId}
+          dismissingCard={isDismissingCard}
           onBuy={() =>
             isOnlinePlaying
               ? online.send({ type: 'BUY' })
@@ -1756,11 +2146,13 @@ export function App() {
               ? online.send({ type: 'PASS_AUCTION' })
               : setGameState((prev) => (prev ? passAuction(prev, pid) : prev))
           }
-          onResolveCard={() =>
-            isOnlinePlaying
-              ? online.send({ type: 'RESOLVE_CARD' })
-              : setGameState((prev) => (prev ? resolveActiveCard(prev) : prev))
-          }
+          onResolveCard={() => {
+            if (isOnlinePlaying) {
+              online.send({ type: 'RESOLVE_CARD' });
+            } else if (gameState) {
+              void executeAnimatedCardResolve(gameState);
+            }
+          }}
           onPayDebt={() =>
             isOnlinePlaying
               ? online.send({ type: 'PAY_DEBT' })
@@ -1788,6 +2180,7 @@ export function App() {
         <DeedModal
           state={gameState}
           spaceId={selectedSpaceId}
+          localPlayerId={localPlayerId}
           onClose={() => setSelectedSpaceId(null)}
           onBuildHouse={handleBuildHouse}
           onSellHouse={handleSellHouse}

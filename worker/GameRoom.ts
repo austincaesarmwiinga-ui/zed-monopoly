@@ -9,6 +9,7 @@ import {
   dismissPendingTrade,
   endTurn,
   executeTrade,
+  getCardMovePlan,
   mortgageProperty,
   passAuction,
   payJailBail,
@@ -21,6 +22,7 @@ import {
   unmortgageProperty,
   useJailCard,
 } from '../src/engine/gameEngine';
+import { ZAMBIA_BOARD } from '../src/data/zambiaBoard';
 import type { BotDifficulty, HouseRules, PlayerSetupConfig, TradeOffer } from '../src/types/game';
 import type {
   ChatMessage,
@@ -133,6 +135,7 @@ export class GameRoom extends DurableObject<WorkerEnv> {
         gameState: null,
         chat: [],
         lastRollBroadcast: null,
+        lastActionBroadcast: null,
       };
       this.persist();
       await this.syncRegistry();
@@ -228,7 +231,89 @@ export class GameRoom extends DurableObject<WorkerEnv> {
     return ZAMBIA_TOKENS.find((t) => !used.has(t.id))?.id ?? ZAMBIA_TOKENS[0].id;
   }
 
-  private async scheduleBotAlarmIfNeeded(): Promise<void> {
+  private nextActionSeq(): number {
+    return Math.max(
+      this.room?.lastActionBroadcast?.seq ?? 0,
+      this.room?.lastRollBroadcast?.seq ?? 0,
+    ) + 1;
+  }
+
+  private recordRollBroadcast(
+    prevGs: NonNullable<RoomSnapshot['gameState']>,
+    nextGs: NonNullable<RoomSnapshot['gameState']>,
+    playerId: string,
+    dice: [number, number],
+  ): number {
+    if (!this.room) return 0;
+    const prevPlayer = prevGs.players.find((p) => p.id === playerId);
+    const nextPlayer = nextGs.players.find((p) => p.id === playerId);
+    const fromPos = prevPlayer?.position ?? 0;
+    const isDoubles = dice[0] === dice[1];
+    const doublesStreak = !prevPlayer?.inJail && isDoubles ? (prevPlayer?.doublesCount ?? 0) + 1 : 0;
+    const tripleDoublesJail = doublesStreak >= 3;
+    const stayedInJail = Boolean(prevPlayer?.inJail && nextPlayer?.inJail);
+    const sentToJail = Boolean(!prevPlayer?.inJail && nextPlayer?.inJail);
+    const landedOnGoToJail = sentToJail && !tripleDoublesJail;
+    const moved = !stayedInJail && !tripleDoublesJail && nextGs.phase !== 'DEBT';
+    const steps = moved ? dice[0] + dice[1] : 0;
+    const toPos = landedOnGoToJail ? 30 : (nextPlayer?.position ?? fromPos);
+    const jailFromPos = tripleDoublesJail ? fromPos : landedOnGoToJail ? 30 : null;
+    const passedGo = moved && fromPos + steps >= 40;
+    const landedSpace = ZAMBIA_BOARD[toPos];
+    const landedOnDeck =
+      moved && (landedSpace?.type === 'chance' || landedSpace?.type === 'chest')
+        ? landedSpace.type
+        : null;
+
+    const seq = this.nextActionSeq();
+    this.room.lastRollBroadcast = { seq, playerId, dice };
+    this.room.lastActionBroadcast = {
+      seq,
+      kind: 'roll',
+      playerId,
+      dice,
+      fromPos,
+      toPos,
+      steps,
+      passedGo,
+      stayedInJail,
+      sentToJail,
+      doublesStreak,
+      jailFromPos,
+      landedOnDeck,
+    };
+    // Return estimated client animation time so online bots wait for clients to watch
+    return 2500 + steps * 350 + (landedOnDeck ? 550 : 0) + (sentToJail ? 2100 : 0);
+  }
+
+  private recordCardBroadcast(
+    prevGs: NonNullable<RoomSnapshot['gameState']>,
+    playerId: string,
+  ): number {
+    if (!this.room || !prevGs.activeCard) return 0;
+    const prevPlayer = prevGs.players.find((p) => p.id === playerId);
+    const fromPos = prevPlayer?.position ?? 0;
+    const plan = getCardMovePlan(fromPos, prevGs.activeCard);
+    const seq = this.nextActionSeq();
+    this.room.lastActionBroadcast = {
+      seq,
+      kind: 'card',
+      playerId,
+      cardId: prevGs.activeCard.id,
+      fromPos,
+      toPos: plan?.toPos ?? fromPos,
+      direction: plan?.direction ?? 'none',
+      steps: plan?.steps ?? 0,
+      passedGo: plan?.passesGo ?? false,
+    };
+    if (!plan) return 800;
+    if (plan.direction === 'jail') return 2400;
+    if (plan.steps === 0) return 800;
+    const moveMs = plan.steps <= 5 ? plan.steps * 350 : Math.min(1800, plan.steps * 85);
+    return 900 + moveMs;
+  }
+
+  private async scheduleBotAlarmIfNeeded(extraDelayMs = 0): Promise<void> {
     if (!this.room || this.room.status !== 'playing' || !this.room.gameState) return;
     const gs = this.room.gameState;
     if (gs.phase === 'GAME_OVER' || gs.pendingTrade) return;
@@ -246,8 +331,15 @@ export class GameRoom extends DurableObject<WorkerEnv> {
       gs.players.find((p) => p.id === gs.pendingDebt!.debtorId)?.isBot;
 
     if (currentPlayer?.isBot || auctionBotTurn || debtBotTurn) {
-      const delayMs = gs.phase === 'ROLL' ? 1400 : gs.phase === 'AUCTION' ? 950 : 1200;
-      await this.ctx.storage.setAlarm(Date.now() + delayMs);
+      const baseDelay =
+        gs.phase === 'ACTION_CARD'
+          ? 2800
+          : gs.phase === 'ROLL' || gs.phase === 'BUY_OR_AUCTION'
+            ? 2200
+            : gs.phase === 'AUCTION'
+              ? 1200
+              : 1800;
+      await this.ctx.storage.setAlarm(Date.now() + baseDelay + extraDelayMs);
     }
   }
 
@@ -258,17 +350,17 @@ export class GameRoom extends DurableObject<WorkerEnv> {
 
     const currentPlayer = gs.players[gs.currentPlayerIndex];
     let nextState = gs;
+    let extraDelayMs = 0;
 
     if (currentPlayer?.isBot && gs.phase === 'ROLL') {
-      // Roll authoritatively on the server and broadcast dice so all clients animate!
+      // Roll authoritatively on the server and broadcast full roll animation metadata!
       const d1 = Math.floor(Math.random() * 6) + 1;
       const d2 = Math.floor(Math.random() * 6) + 1;
       nextState = rollDiceAndMove(gs, [d1, d2]);
-      this.room.lastRollBroadcast = {
-        seq: (this.room.lastRollBroadcast?.seq ?? 0) + 1,
-        playerId: currentPlayer.id,
-        dice: [d1, d2],
-      };
+      extraDelayMs = this.recordRollBroadcast(gs, nextState, currentPlayer.id, [d1, d2]);
+    } else if (currentPlayer?.isBot && gs.phase === 'ACTION_CARD' && gs.activeCard) {
+      extraDelayMs = this.recordCardBroadcast(gs, currentPlayer.id);
+      nextState = resolveActiveCard(gs);
     } else {
       const stepped = runBotStep(gs);
       if (!stepped) return;
@@ -281,7 +373,7 @@ export class GameRoom extends DurableObject<WorkerEnv> {
     }
     this.persist();
     this.broadcastRoomState();
-    await this.scheduleBotAlarmIfNeeded();
+    await this.scheduleBotAlarmIfNeeded(extraDelayMs);
   }
 
   async webSocketMessage(ws: WebSocket, rawMessage: string | ArrayBuffer): Promise<void> {
@@ -359,21 +451,47 @@ export class GameRoom extends DurableObject<WorkerEnv> {
       return;
     }
 
-    // 3. LOBBY CONFIGURATION ACTIONS
-    if (this.room.status === 'lobby') {
-      if (msg.type === 'UPDATE_SEAT' && mySeat) {
-        if (msg.name !== undefined && msg.name.trim()) {
-          mySeat.name = msg.name.trim().slice(0, 18);
+    // 2b. UPDATE_SEAT (name editable in lobby AND live in-game; token editable in lobby with uniqueness check)
+    if (msg.type === 'UPDATE_SEAT' && mySeat) {
+      let changed = false;
+      if (msg.name !== undefined && msg.name.trim()) {
+        const cleanName = msg.name.trim().slice(0, 18);
+        mySeat.name = cleanName;
+        if (this.room.gameState && mySeat.playerId) {
+          this.room.gameState = {
+            ...this.room.gameState,
+            players: this.room.gameState.players.map((p) =>
+              p.id === mySeat.playerId ? { ...p, name: cleanName } : p,
+            ),
+          };
         }
-        if (msg.tokenId && ZAMBIA_TOKENS.some((t) => t.id === msg.tokenId)) {
-          mySeat.tokenId = msg.tokenId;
+        changed = true;
+      }
+      if (
+        this.room.status === 'lobby' &&
+        msg.tokenId &&
+        ZAMBIA_TOKENS.some((t) => t.id === msg.tokenId)
+      ) {
+        const takenByOther = this.room.seats.some(
+          (s) => s.seatId !== mySeat.seatId && s.tokenId === msg.tokenId,
+        );
+        if (takenByOther) {
+          this.sendError(ws, 'That figurine is already chosen by another player');
+          return;
         }
+        mySeat.tokenId = msg.tokenId;
+        changed = true;
+      }
+      if (changed) {
         this.persist();
         await this.syncRegistry();
         this.broadcastRoomState();
-        return;
       }
+      return;
+    }
 
+    // 3. LOBBY CONFIGURATION ACTIONS
+    if (this.room.status === 'lobby') {
       if (msg.type === 'ADD_BOT' && isHost) {
         if (this.room.seats.length >= 6) return;
         const usedNames = new Set(this.room.seats.map((s) => s.name));
@@ -655,17 +773,14 @@ export class GameRoom extends DurableObject<WorkerEnv> {
     }
 
     let nextState = gs;
+    let extraDelayMs = 0;
     switch (msg.type) {
       case 'ROLL': {
         if (gs.phase !== 'ROLL') return;
         const d1 = Math.floor(Math.random() * 6) + 1;
         const d2 = Math.floor(Math.random() * 6) + 1;
         nextState = rollDiceAndMove(gs, [d1, d2]);
-        this.room.lastRollBroadcast = {
-          seq: (this.room.lastRollBroadcast?.seq ?? 0) + 1,
-          playerId: myPlayerId,
-          dice: [d1, d2],
-        };
+        extraDelayMs = this.recordRollBroadcast(gs, nextState, myPlayerId, [d1, d2]);
         break;
       }
       case 'BUY':
@@ -675,6 +790,8 @@ export class GameRoom extends DurableObject<WorkerEnv> {
         nextState = startAuction(gs);
         break;
       case 'RESOLVE_CARD':
+        if (gs.phase !== 'ACTION_CARD' || !gs.activeCard) return;
+        extraDelayMs = this.recordCardBroadcast(gs, myPlayerId);
         nextState = resolveActiveCard(gs);
         break;
       case 'PAY_BAIL':
@@ -696,7 +813,7 @@ export class GameRoom extends DurableObject<WorkerEnv> {
     }
     this.persist();
     this.broadcastRoomState();
-    await this.scheduleBotAlarmIfNeeded();
+    await this.scheduleBotAlarmIfNeeded(extraDelayMs);
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> {

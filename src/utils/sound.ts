@@ -657,80 +657,81 @@ class SoundManager {
   }
 
   /**
-   * Real physics-synced ivory-on-mukwa dice bounce impact.
-   * Called dynamically on every physical bounce collision of each die.
+   * Warm, muted felt-and-wood dice bounce impact.
+   * Filtered below ~850Hz so it sounds like smooth ivory on linen-over-mukwa with zero shrill rattle.
    */
   public playDiceImpact(intensity = 0.85, dieIndex = 0): void {
     const ctx = this.ensureGraph();
     if (!ctx || !this.sfxGain || !this.sfxEnabled) return;
 
-    const v = Math.max(0.08, Math.min(1, intensity));
+    const v = Math.max(0.1, Math.min(1, intensity));
     const now = ctx.currentTime;
-    const pitchVar = (dieIndex === 0 ? 1.0 : 1.09) * (0.94 + Math.random() * 0.14);
+    const pitchVar = (dieIndex === 0 ? 1.0 : 1.07) * (0.95 + Math.random() * 0.1);
 
-    // 1. Crisp ivory resin click (dual woody/resin modes)
-    const clickOsc = ctx.createOscillator();
-    const clickGain = ctx.createGain();
-    clickOsc.type = 'triangle';
-    clickOsc.frequency.setValueAtTime(1750 * pitchVar, now);
-    clickOsc.frequency.exponentialRampToValueAtTime(820 * pitchVar, now + 0.019);
-    clickGain.gain.setValueAtTime(0.0001, now);
-    clickGain.gain.linearRampToValueAtTime(v * 0.16, now + 0.0015);
-    clickGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.024);
-    clickOsc.connect(clickGain);
-    clickGain.connect(this.sfxGain);
-    clickOsc.start(now);
-    clickOsc.stop(now + 0.03);
-
-    // 2. Hardwood board body knock
+    // 1. Warm muted wood-and-felt body knock
     const woodOsc = ctx.createOscillator();
     const woodGain = ctx.createGain();
     woodOsc.type = 'sine';
-    woodOsc.frequency.setValueAtTime(215 * pitchVar, now);
-    woodOsc.frequency.exponentialRampToValueAtTime(88 * pitchVar, now + 0.036);
+    woodOsc.frequency.setValueAtTime(195 * pitchVar, now);
+    woodOsc.frequency.exponentialRampToValueAtTime(84 * pitchVar, now + 0.042);
     woodGain.gain.setValueAtTime(0.0001, now);
-    woodGain.gain.linearRampToValueAtTime(v * 0.24, now + 0.002);
-    woodGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.044);
+    woodGain.gain.linearRampToValueAtTime(v * 0.22, now + 0.004);
+    woodGain.gain.exponentialRampToValueAtTime(0.0006, now + 0.052);
     woodOsc.connect(woodGain);
     woodGain.connect(this.sfxGain);
     woodOsc.start(now);
-    woodOsc.stop(now + 0.05);
+    woodOsc.stop(now + 0.06);
 
-    // 3. Sharp wooden clack noise transient
-    this.playNoiseBurst(1900 * pitchVar, 2.2, 0.016, v * 0.32, 0, 'bandpass');
+    // 2. Soft low-mid ivory tap (gentle sine, no harsh upper-mid click)
+    const tapOsc = ctx.createOscillator();
+    const tapGain = ctx.createGain();
+    tapOsc.type = 'sine';
+    tapOsc.frequency.setValueAtTime(520 * pitchVar, now);
+    tapOsc.frequency.exponentialRampToValueAtTime(280 * pitchVar, now + 0.022);
+    tapGain.gain.setValueAtTime(0.0001, now);
+    tapGain.gain.linearRampToValueAtTime(v * 0.085, now + 0.003);
+    tapGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.028);
+    tapOsc.connect(tapGain);
+    tapGain.connect(this.sfxGain);
+    tapOsc.start(now);
+    tapOsc.stop(now + 0.034);
+
+    // 3. Muted felt-on-wood lowpass thump (strictly below ~850Hz)
+    this.playNoiseBurst(760 * pitchVar, 0.7, 0.024, v * 0.14, 0, 'lowpass', 360);
   }
 
-  /** Subtle ivory-against-ivory click while shaking/swirling dice in hand */
-  public playDiceRattle(intensity = 0.5): void {
+  /** Soft, warm leather-cup swirl while holding/moving dice in hand (zero shrill rattle) */
+  public playDiceRattle(intensity = 0.45): void {
     const ctx = this.ensureGraph();
     if (!ctx || !this.sfxGain || !this.sfxEnabled) return;
 
-    const v = Math.max(0.15, Math.min(1, intensity));
+    const v = Math.max(0.12, Math.min(0.85, intensity));
     const now = ctx.currentTime;
-    const pitch = 1950 + Math.random() * 650;
+    const pitch = 290 + Math.random() * 80;
 
+    // Gentle muted wooden cup bump
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
-    osc.type = 'triangle';
+    osc.type = 'sine';
     osc.frequency.setValueAtTime(pitch, now);
-    osc.frequency.exponentialRampToValueAtTime(pitch * 0.58, now + 0.015);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 0.62, now + 0.024);
     g.gain.setValueAtTime(0.0001, now);
-    g.gain.linearRampToValueAtTime(v * 0.09, now + 0.0015);
-    g.gain.exponentialRampToValueAtTime(0.0004, now + 0.018);
+    g.gain.linearRampToValueAtTime(v * 0.055, now + 0.005);
+    g.gain.exponentialRampToValueAtTime(0.0004, now + 0.03);
     osc.connect(g);
     g.connect(this.sfxGain);
     osc.start(now);
-    osc.stop(now + 0.022);
+    osc.stop(now + 0.036);
 
-    this.playNoiseBurst(2300, 2.6, 0.012, v * 0.14, 0, 'bandpass');
+    // Soft low-passed leather/linen brush
+    this.playNoiseBurst(580, 0.65, 0.032, v * 0.075, 0, 'lowpass', 320);
   }
 
-  /** Initial dice shake/release flick before bounces */
+  /** Smooth warm palm/cup release before bounces */
   public playDiceRoll(speedMultiplier = 1): void {
     this.unlock();
-    this.duckDrums(0.68, 0.7 / speedMultiplier);
-    // Subtle palm/cup release rustle
-    this.playNoiseBurst(1200, 1.2, 0.055, 0.14, 0, 'bandpass', 2400);
+    this.duckDrums(0.7, 0.65 / speedMultiplier);
+    this.playNoiseBurst(520, 0.75, 0.075, 0.11, 0, 'lowpass', 840);
   }
 
   /** Weighted cast-pewter token step onto linen-over-wood board */
@@ -771,6 +772,41 @@ class SoundManager {
 
     // Subtle linen cloth brush
     this.playNoiseBurst(1600, 1.5, 0.018, 0.09 * weight, 0, 'bandpass');
+  }
+
+  /** Short, warm muted police cruiser chirp when escorting a player to Jail */
+  public playPoliceSiren(): void {
+    const ctx = this.ensureGraph();
+    if (!ctx || !this.sfxGain || !this.sfxEnabled) return;
+    this.duckDrums(0.55, 0.9);
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    osc.type = 'triangle';
+    // Classic gentle two-tone cruiser yelp ("wee-ooo, wee-ooo") filtered warm
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.linearRampToValueAtTime(760, now + 0.19);
+    osc.frequency.linearRampToValueAtTime(500, now + 0.38);
+    osc.frequency.linearRampToValueAtTime(740, now + 0.56);
+    osc.frequency.linearRampToValueAtTime(480, now + 0.78);
+
+    lp.type = 'lowpass';
+    lp.frequency.value = 1050;
+    lp.Q.value = 0.8;
+
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.085, now + 0.04);
+    gain.gain.setValueAtTime(0.08, now + 0.62);
+    gain.gain.exponentialRampToValueAtTime(0.0005, now + 0.84);
+
+    osc.connect(lp);
+    lp.connect(gain);
+    gain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.88);
   }
 
   /** Crisp cardstock flip for Chance / Community Chest & deeds */
@@ -898,13 +934,25 @@ class SoundManager {
         break;
 
       case 'buy':
-      case 'trade':
         this.duckDrums(0.62, 0.48);
         // Cardstock deed placement + note rustle + warm silimba fifth
         this.playNoiseBurst(2400, 1.7, 0.04, 0.13, 0, 'bandpass', 1600);
         this.playNoiseBurst(900, 1.5, 0.04, 0.18, 0.03, 'bandpass');
         this.playSilimbaNote(440.0, 0.15, 0.03, 0.32); // A4
         this.playSilimbaNote(659.25, 0.16, 0.11, 0.42); // E5
+        break;
+
+      case 'trade':
+        // Distinctive Deal Sealed foley: brass seal stamp + dual deed swap + warm silimba triad
+        this.duckDrums(0.54, 0.72);
+        this.playDiceImpact(0.75, 0); // Solid brass/wood stamp thump
+        this.playNoiseBurst(1600, 1.3, 0.06, 0.14, 0.05, 'bandpass', 2400); // Deed slide 1
+        this.playNoiseBurst(1900, 1.3, 0.06, 0.12, 0.13, 'bandpass', 1300); // Deed slide 2
+        this.playCoinClink(0.14, 0.065, true);
+        this.playSilimbaNote(440.0, 0.14, 0.04, 0.3); // A4
+        this.playSilimbaNote(554.37, 0.14, 0.13, 0.32); // C#5
+        this.playSilimbaNote(659.25, 0.15, 0.22, 0.36); // E5
+        this.playSilimbaNote(880.0, 0.15, 0.31, 0.52); // A5
         break;
 
       case 'go':

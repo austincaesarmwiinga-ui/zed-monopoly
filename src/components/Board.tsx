@@ -1,5 +1,5 @@
-import React from 'react';
-import { ArrowRight } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Handshake } from 'lucide-react';
 import {
   COLOR_GROUP_META,
   ZAMBIA_BOARD,
@@ -15,6 +15,7 @@ export interface MovingTokenState {
   fromPos: number;
   stepKey: number;
   hopDurationMs: number;
+  mode?: 'hop' | 'glide' | 'police';
 }
 
 export interface ActiveDiceOverlay {
@@ -22,6 +23,7 @@ export interface ActiveDiceOverlay {
   phase: 'rolling' | 'settled';
   rollKey: number;
   throwVector?: DiceThrowVector | null;
+  doublesStreak?: number;
 }
 
 export type BoardViewMode = '3d' | 'flat';
@@ -231,14 +233,66 @@ const MiniatureHotel: React.FC = () => (
   </svg>
 );
 
+/* ================= SCULPTED TABLETOP POLICE CRUISER FOR JAIL ESCORT ================= */
+const PoliceCruiserPiece: React.FC<{ angleDeg: number; playerColor: string }> = ({
+  angleDeg,
+  playerColor,
+}) => (
+  <div
+    className="relative flex items-center justify-center"
+    style={{
+      transform: `rotate(${angleDeg.toFixed(1)}deg)`,
+      transition: 'transform 140ms ease-out',
+    }}
+  >
+    {/* Ground shadow */}
+    <span className="absolute inset-0 rounded-full bg-black/55 blur-[2px] translate-y-[3px] scale-95 pointer-events-none" />
+    {/* Top-down sculpted patrol car pointing RIGHT (0deg) */}
+    <svg
+      viewBox="0 0 44 26"
+      className="w-9 h-5.5 sm:w-12 sm:h-7 relative drop-shadow-[0_3px_5px_rgba(0,0,0,0.65)]"
+      aria-label="Police escort cruiser"
+    >
+      {/* Wheels */}
+      <rect x="7" y="1" width="7" height="3" rx="1" fill="#111113" />
+      <rect x="29" y="1" width="7" height="3" rx="1" fill="#111113" />
+      <rect x="7" y="22" width="7" height="3" rx="1" fill="#111113" />
+      <rect x="29" y="22" width="7" height="3" rx="1" fill="#111113" />
+      {/* Dark navy patrol chassis */}
+      <rect x="2.5" y="3.2" width="39" height="19.6" rx="5.5" fill="#14233d" stroke="#0b1324" strokeWidth="1.2" />
+      {/* White patrol doors/roof center */}
+      <rect x="11" y="4.2" width="19" height="17.6" rx="2.5" fill="#f2f4f8" />
+      {/* Rear windshield */}
+      <path d="M9.5 6.4 L13 7.2 L13 18.8 L9.5 19.6 Z" fill="#2c4469" />
+      {/* Front windshield */}
+      <path d="M27.5 6.2 L32.2 7.2 L32.2 18.8 L27.5 19.8 Z" fill="#3a5987" />
+      {/* Headlights */}
+      <rect x="39.5" y="5.5" width="2.2" height="4" rx="1" fill="#fef3c7" />
+      <rect x="39.5" y="16.5" width="2.2" height="4" rx="1" fill="#fef3c7" />
+      {/* Taillights */}
+      <rect x="2.2" y="5.5" width="1.8" height="3.8" rx="0.8" fill="#dc2626" />
+      <rect x="2.2" y="16.7" width="1.8" height="3.8" rx="0.8" fill="#dc2626" />
+      {/* Escorted player color dot on rear deck */}
+      <circle cx="7" cy="13" r="2.2" fill={playerColor} stroke="#ffffff" strokeWidth="0.8" />
+      {/* Flashing Red / Blue Roof Lightbar */}
+      <rect x="18.2" y="5.4" width="4" height="15.2" rx="1.4" fill="#1e293b" />
+      <rect x="18.6" y="6" width="3.2" height="6.4" rx="1" fill="#ef4444" className="animate-police-red" />
+      <rect x="18.6" y="13.6" width="3.2" height="6.4" rx="1" fill="#3b82f6" className="animate-police-blue" />
+    </svg>
+  </div>
+);
+
 /* ================= OUTER-BLEED NOTCHED OWNERSHIP PENNANT WITH INITIAL ================= */
+type FlagAnimPhase = 'idle' | 'retract' | 'extend';
+
 const OwnerOuterFlag: React.FC<{
   side: TileSide;
   color: string;
   textColor: string;
   initial: string;
   ownerName: string;
-}> = ({ side, color, textColor, initial, ownerName }) => {
+  animPhase?: FlagAnimPhase;
+}> = ({ side, color, textColor, initial, ownerName, animPhase = 'idle' }) => {
   const isTwoChar = initial.length > 1;
   const textSize = isTwoChar ? 'text-[5.5px] sm:text-[7px]' : 'text-[6.5px] sm:text-[8.5px]';
   const isDarkFlag = color.toLowerCase() === '#18181b';
@@ -246,20 +300,33 @@ const OwnerOuterFlag: React.FC<{
     ? 'drop-shadow-[0_0_1px_rgba(245,239,230,0.55)] drop-shadow-[0_2px_3px_rgba(0,0,0,0.7)]'
     : 'drop-shadow-[0_2px_3px_rgba(0,0,0,0.65)]';
 
+  const animClass =
+    animPhase === 'retract'
+      ? `animate-flag-retract-${side}`
+      : animPhase === 'extend'
+        ? `animate-flag-extend-${side}`
+        : '';
+
   if (side === 'bottom') {
     return (
       <span
-        title={`Owned by ${ownerName}`}
-        className={`absolute left-1/2 -translate-x-1/2 w-[74%] pointer-events-none z-25 flex items-center justify-center pb-[2px] ${edgeHighlight}`}
+        className="absolute left-1/2 -translate-x-1/2 w-[78%] pointer-events-none z-25 overflow-hidden"
         style={{
           bottom: 'calc(var(--flag-out) * -1)',
           height: 'var(--flag-out)',
-          backgroundColor: color,
-          color: textColor,
-          clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%)',
         }}
       >
-        <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+        <span
+          title={`Owned by ${ownerName}`}
+          className={`w-full h-full flex items-center justify-center pb-[2px] ${edgeHighlight} ${animClass}`}
+          style={{
+            backgroundColor: color,
+            color: textColor,
+            clipPath: 'polygon(0 0, 100% 0, 100% 100%, 50% 78%, 0 100%)',
+          }}
+        >
+          <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+        </span>
       </span>
     );
   }
@@ -267,17 +334,23 @@ const OwnerOuterFlag: React.FC<{
   if (side === 'top') {
     return (
       <span
-        title={`Owned by ${ownerName}`}
-        className={`absolute left-1/2 -translate-x-1/2 w-[74%] pointer-events-none z-25 flex items-center justify-center pt-[2px] ${edgeHighlight}`}
+        className="absolute left-1/2 -translate-x-1/2 w-[78%] pointer-events-none z-25 overflow-hidden"
         style={{
           top: 'calc(var(--flag-out) * -1)',
           height: 'var(--flag-out)',
-          backgroundColor: color,
-          color: textColor,
-          clipPath: 'polygon(0 0, 50% 22%, 100% 0, 100% 100%, 0 100%)',
         }}
       >
-        <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+        <span
+          title={`Owned by ${ownerName}`}
+          className={`w-full h-full flex items-center justify-center pt-[2px] ${edgeHighlight} ${animClass}`}
+          style={{
+            backgroundColor: color,
+            color: textColor,
+            clipPath: 'polygon(0 0, 50% 22%, 100% 0, 100% 100%, 0 100%)',
+          }}
+        >
+          <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+        </span>
       </span>
     );
   }
@@ -285,17 +358,23 @@ const OwnerOuterFlag: React.FC<{
   if (side === 'left') {
     return (
       <span
-        title={`Owned by ${ownerName}`}
-        className={`absolute top-1/2 -translate-y-1/2 h-[74%] pointer-events-none z-25 flex items-center justify-center pl-[2px] ${edgeHighlight}`}
+        className="absolute top-1/2 -translate-y-1/2 h-[78%] pointer-events-none z-25 overflow-hidden"
         style={{
           left: 'calc(var(--flag-out) * -1)',
           width: 'var(--flag-out)',
-          backgroundColor: color,
-          color: textColor,
-          clipPath: 'polygon(0 0, 100% 0, 100% 100%, 0 100%, 22% 50%)',
         }}
       >
-        <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+        <span
+          title={`Owned by ${ownerName}`}
+          className={`w-full h-full flex items-center justify-center pl-[2px] ${edgeHighlight} ${animClass}`}
+          style={{
+            backgroundColor: color,
+            color: textColor,
+            clipPath: 'polygon(0 0, 100% 0, 100% 100%, 0 100%, 22% 50%)',
+          }}
+        >
+          <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+        </span>
       </span>
     );
   }
@@ -303,17 +382,23 @@ const OwnerOuterFlag: React.FC<{
   if (side === 'right') {
     return (
       <span
-        title={`Owned by ${ownerName}`}
-        className={`absolute top-1/2 -translate-y-1/2 h-[74%] pointer-events-none z-25 flex items-center justify-center pr-[2px] ${edgeHighlight}`}
+        className="absolute top-1/2 -translate-y-1/2 h-[78%] pointer-events-none z-25 overflow-hidden"
         style={{
           right: 'calc(var(--flag-out) * -1)',
           width: 'var(--flag-out)',
-          backgroundColor: color,
-          color: textColor,
-          clipPath: 'polygon(0 0, 100% 0, 78% 50%, 100% 100%, 0 100%)',
         }}
       >
-        <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+        <span
+          title={`Owned by ${ownerName}`}
+          className={`w-full h-full flex items-center justify-center pr-[2px] ${edgeHighlight} ${animClass}`}
+          style={{
+            backgroundColor: color,
+            color: textColor,
+            clipPath: 'polygon(0 0, 100% 0, 78% 50%, 100% 100%, 0 100%)',
+          }}
+        >
+          <span className={`${textSize} font-bold leading-none tracking-tight`}>{initial}</span>
+        </span>
       </span>
     );
   }
@@ -451,6 +536,105 @@ export const Board: React.FC<BoardProps> = ({
 
   const initialsByPlayer = buildPlayerInitials(state.players);
   const is3D = viewMode === '3d';
+
+  // Track property ownership changes so traded/acquired tiles visibly retract the old owner's flag
+  // into the board edge and slide the new owner's flag out!
+  const prevOwnersRef = useRef<Record<number, string | null> | null>(null);
+  const swapTimersRef = useRef<number[]>([]);
+  const [flagSwaps, setFlagSwaps] = useState<
+    Record<number, { ownerId: string; phase: 'hold' | 'retract' | 'extend'; key: number }>
+  >({});
+
+  useEffect(() => {
+    const currentOwners: Record<number, string | null> = {};
+    for (const [idStr, prop] of Object.entries(state.properties)) {
+      currentOwners[Number(idStr)] = prop.ownerId;
+    }
+
+    if (prevOwnersRef.current === null) {
+      prevOwnersRef.current = currentOwners;
+      return;
+    }
+
+    const prevOwners = prevOwnersRef.current;
+    const swapped: Array<{ spaceId: number; oldOwnerId: string | null; newOwnerId: string }> = [];
+    for (const [idStr, newOwnerId] of Object.entries(currentOwners)) {
+      const spaceId = Number(idStr);
+      const oldOwnerId = prevOwners[spaceId] ?? null;
+      if (newOwnerId && oldOwnerId !== newOwnerId) {
+        swapped.push({ spaceId, oldOwnerId, newOwnerId });
+      }
+    }
+    prevOwnersRef.current = currentOwners;
+
+    if (swapped.length === 0) return;
+
+    const now = Date.now();
+    // Immediately hold old owners synchronously so staggered flags never flash the new owner early
+    const initialSwaps: Record<number, { ownerId: string; phase: 'hold' | 'retract' | 'extend'; key: number }> = {};
+    swapped.forEach((item, idx) => {
+      if (item.oldOwnerId) {
+        initialSwaps[item.spaceId] = {
+          ownerId: item.oldOwnerId,
+          phase: idx === 0 ? 'retract' : 'hold',
+          key: now + idx,
+        };
+      } else {
+        initialSwaps[item.spaceId] = {
+          ownerId: item.newOwnerId,
+          phase: 'extend',
+          key: now + idx,
+        };
+      }
+    });
+    setFlagSwaps((cur) => ({ ...cur, ...initialSwaps }));
+
+    swapped.forEach((item, idx) => {
+      const stagger = idx * 140;
+      if (item.oldOwnerId) {
+        if (stagger > 0) {
+          const tRetract = window.setTimeout(() => {
+            setFlagSwaps((cur) => ({
+              ...cur,
+              [item.spaceId]: { ownerId: item.oldOwnerId!, phase: 'retract', key: now + idx + 50 },
+            }));
+          }, stagger);
+          swapTimersRef.current.push(tRetract);
+        }
+        const tExtend = window.setTimeout(() => {
+          setFlagSwaps((cur) => ({
+            ...cur,
+            [item.spaceId]: { ownerId: item.newOwnerId, phase: 'extend', key: now + idx + 100 },
+          }));
+        }, stagger + 330);
+        const tClear = window.setTimeout(() => {
+          setFlagSwaps((cur) => {
+            if (cur[item.spaceId]?.key !== now + idx + 100) return cur;
+            const next = { ...cur };
+            delete next[item.spaceId];
+            return next;
+          });
+        }, stagger + 820);
+        swapTimersRef.current.push(tExtend, tClear);
+      } else {
+        const tClear = window.setTimeout(() => {
+          setFlagSwaps((cur) => {
+            if (cur[item.spaceId]?.key !== now + idx) return cur;
+            const next = { ...cur };
+            delete next[item.spaceId];
+            return next;
+          });
+        }, 460);
+        swapTimersRef.current.push(tClear);
+      }
+    });
+  }, [state.properties]);
+
+  useEffect(() => {
+    return () => {
+      swapTimersRef.current.forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
 
   // Native-Resolution Crisp 3D Tabletop Camera:
   // Board renders at 122% native layout resolution and rests at scale(0.8197).
@@ -614,8 +798,48 @@ export const Board: React.FC<BoardProps> = ({
             </div>
           )}
 
-          {/* Non-Blocking Tabletop Event Slip (Rent Paid / Tax / Earned / Bought / Jail) */}
-          {activeNotice && !diceOverlay && (
+          {/* Non-Blocking Tabletop Event Slip (Distinctive Deal Sealed Crest for Trades) */}
+          {activeNotice && !diceOverlay && activeNotice.kind === 'trade' ? (
+            <div
+              key={activeNotice.seq}
+              className="absolute inset-x-3 sm:inset-x-6 top-1/2 -translate-y-1/2 z-35 pointer-events-none flex justify-center animate-sheet-rise"
+            >
+              <div className="w-full max-w-[255px] sm:max-w-[295px] rounded-2xl bg-[#1d130d]/97 border border-[#d98a4e]/75 px-4 py-3.5 shadow-[0_18px_42px_rgba(0,0,0,0.72),0_0_24px_rgba(200,125,68,0.24)] text-center">
+                <div className="flex items-center justify-center gap-3 mb-2">
+                  {noticeFrom && (
+                    <div className="flex flex-col items-center gap-1">
+                      <TokenPiece tokenId={noticeFrom.token.id} size="sm" ringColor={noticeFrom.token.color} />
+                      <span className="text-[10px] font-medium text-[#e8d9c8] truncate max-w-[70px]">
+                        {noticeFrom.name}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="w-11 h-11 rounded-full bg-gradient-to-br from-[#d98a4e] to-[#8f491a] border-2 border-[#f4d4a4] shadow-[0_4px_14px_rgba(0,0,0,0.55)] flex items-center justify-center animate-deal-seal-stamp shrink-0">
+                    <Handshake className="w-5 h-5 text-[#1a0f08]" strokeWidth={2.2} />
+                  </div>
+
+                  {noticeTo && (
+                    <div className="flex flex-col items-center gap-1">
+                      <TokenPiece tokenId={noticeTo.token.id} size="sm" ringColor={noticeTo.token.color} />
+                      <span className="text-[10px] font-medium text-[#e8d9c8] truncate max-w-[70px]">
+                        {noticeTo.name}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                <p className="font-display text-sm sm:text-base font-bold tracking-wide text-[#f4cfa0] leading-tight">
+                  Deal Sealed
+                </p>
+                {activeNotice.subtitle && (
+                  <p className="text-[10.5px] sm:text-[11px] text-[#c7b6a4] mt-0.5 leading-tight">
+                    {activeNotice.subtitle}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : activeNotice && !diceOverlay && (
             <div
               key={activeNotice.seq}
               className="absolute inset-x-3 sm:inset-x-6 top-1/2 -translate-y-1/2 z-35 pointer-events-none flex justify-center animate-sheet-rise"
@@ -741,6 +965,7 @@ export const Board: React.FC<BoardProps> = ({
               rollKey={diceOverlay.rollKey}
               speedMultiplier={speedMultiplier}
               throwVector={diceOverlay.throwVector}
+              doublesStreak={diceOverlay.doublesStreak}
             />
           )}
         </div>
@@ -831,6 +1056,10 @@ export const Board: React.FC<BoardProps> = ({
           );
 
           const isActionTarget = highlightSet.has(space.id);
+          const swapState = flagSwaps[space.id];
+          const displayedFlagOwner = swapState
+            ? state.players.find((p) => p.id === swapState.ownerId) ?? owner
+            : owner;
 
           return (
             <button
@@ -839,15 +1068,17 @@ export const Board: React.FC<BoardProps> = ({
               onClick={() => onSelectSpace(space.id)}
               style={{ gridRow: row, gridColumn: col }}
               className={`relative w-full h-full min-w-0 min-h-0 linen-tile hover:brightness-[1.04] transition-[filter,box-shadow,opacity] duration-150 cursor-pointer overflow-visible ${
-                isActionTarget
-                  ? highlightTone === 'sell'
-                    ? 'animate-tile-sell-pulse z-25'
-                    : 'animate-tile-build-pulse z-25'
-                  : isActionSelectMode
-                    ? 'opacity-55'
-                    : isCurrentHighlight
-                      ? 'animate-tile-settle'
-                      : ''
+                swapState?.phase === 'extend'
+                  ? 'animate-tile-trade-flash z-25'
+                  : isActionTarget
+                    ? highlightTone === 'sell'
+                      ? 'animate-tile-sell-pulse z-25'
+                      : 'animate-tile-build-pulse z-25'
+                    : isActionSelectMode
+                      ? 'opacity-55'
+                      : isCurrentHighlight
+                        ? 'animate-tile-settle'
+                        : ''
               } ${prop?.mortgaged && !isActionTarget ? 'opacity-65' : ''}`}
               title={
                 isActionTarget
@@ -857,14 +1088,20 @@ export const Board: React.FC<BoardProps> = ({
                   : `${space.name}${space.price ? ` — ${formatKwacha(space.price)}` : ''}`
               }
             >
-              {/* Outer-bleed notched ownership pennant bearing player initial */}
-              {owner && (
+              {/* Outer-bleed notched ownership pennant bearing player initial (animates in/out on trade!) */}
+              {displayedFlagOwner && (
                 <OwnerOuterFlag
+                  key={swapState ? `${displayedFlagOwner.id}-${swapState.phase}-${swapState.key}` : displayedFlagOwner.id}
                   side={side}
-                  color={owner.token.color}
-                  textColor={owner.token.textColor ?? '#ffffff'}
-                  initial={initialsByPlayer[owner.id] ?? owner.name[0]?.toUpperCase() ?? 'P'}
-                  ownerName={owner.name}
+                  color={displayedFlagOwner.token.color}
+                  textColor={displayedFlagOwner.token.textColor ?? '#ffffff'}
+                  initial={
+                    initialsByPlayer[displayedFlagOwner.id] ??
+                    displayedFlagOwner.name[0]?.toUpperCase() ??
+                    'P'
+                  }
+                  ownerName={displayedFlagOwner.name}
+                  animPhase={swapState?.phase === 'hold' ? 'idle' : (swapState?.phase ?? 'idle')}
                 />
               )}
 
@@ -954,11 +1191,29 @@ export const Board: React.FC<BoardProps> = ({
                   ? CLUSTER_OFFSETS[idxInTile % CLUSTER_OFFSETS.length]
                   : { dx: 0, dy: 0 };
               const isMoving = movingToken?.playerId === p.id;
+              const isPolice = isMoving && movingToken.mode === 'police';
+              const isGliding = isMoving && (movingToken.mode === 'glide' || isPolice);
+              const isHopping = isMoving && !isGliding;
               const isActive = p.id === currentPlayer.id;
 
-              const moveTransMs = isMoving ? Math.round(movingToken.hopDurationMs * 0.86) : 260;
+              const moveTransMs = isGliding
+                ? movingToken.hopDurationMs
+                : isMoving
+                  ? Math.round(movingToken.hopDurationMs * 0.86)
+                  : 260;
+              const moveEasing = isGliding ? 'linear' : 'cubic-bezier(0.25, 0.46, 0.45, 0.94)';
               // Stand figurines upright relative to the tilted 3D tabletop
               const counterTilt = is3D ? Math.min(18, activeTiltX) : 0;
+
+              let policeAngleDeg = 0;
+              if (isPolice && movingToken) {
+                const fromCenter = getSpaceCenterPercent(movingToken.fromPos);
+                const dx = center.x - fromCenter.x;
+                const dy = center.y - fromCenter.y;
+                if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
+                  policeAngleDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
+                }
+              }
 
               return (
                 <div
@@ -968,31 +1223,35 @@ export const Board: React.FC<BoardProps> = ({
                     top: `${(center.y + offset.dy).toFixed(2)}%`,
                     transform: `translate3d(-50%, -50%, ${is3D ? '4px' : '0px'}) rotateX(${(-counterTilt).toFixed(1)}deg)`,
                     transformOrigin: '50% 85%',
-                    transition: `left ${moveTransMs}ms cubic-bezier(0.25, 0.46, 0.45, 0.94), top ${moveTransMs}ms cubic-bezier(0.25, 0.46, 0.45, 0.94), transform 420ms cubic-bezier(0.22, 1, 0.36, 1)`,
+                    transition: `left ${moveTransMs}ms ${moveEasing}, top ${moveTransMs}ms ${moveEasing}, transform 420ms cubic-bezier(0.22, 1, 0.36, 1)`,
                     zIndex: isMoving ? 40 : isActive ? 35 : 30,
                     willChange: 'left, top, transform',
                   }}
                   className="absolute"
                 >
                   <div
-                    key={isMoving ? `hop-${movingToken.stepKey}` : 'idle'}
+                    key={isHopping ? `hop-${movingToken.stepKey}` : isPolice ? 'police' : isGliding ? 'gliding' : 'idle'}
                     style={
-                      isMoving
+                      isHopping
                         ? ({ '--hop-ms': `${movingToken.hopDurationMs}ms` } as React.CSSProperties)
                         : undefined
                     }
                     className={`relative flex items-center justify-center ${
-                      isMoving ? 'animate-token-arc' : ''
+                      isHopping ? 'animate-token-arc' : isGliding && !isPolice ? 'token-glide-lift' : ''
                     }`}
                   >
-                    <TokenPiece
-                      tokenId={p.token.id}
-                      size="sm"
-                      jumping={isMoving}
-                      showShadow
-                      ringColor={p.token.color}
-                      className="sm:w-8 sm:h-8"
-                    />
+                    {isPolice ? (
+                      <PoliceCruiserPiece angleDeg={policeAngleDeg} playerColor={p.token.color} />
+                    ) : (
+                      <TokenPiece
+                        tokenId={p.token.id}
+                        size="sm"
+                        jumping={isHopping}
+                        showShadow
+                        ringColor={p.token.color}
+                        className="sm:w-8 sm:h-8"
+                      />
+                    )}
                   </div>
                 </div>
               );

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Bot,
@@ -6,6 +6,7 @@ import {
   Copy,
   Globe,
   Lock,
+  Pencil,
   Play,
   Plus,
   Trash2,
@@ -22,6 +23,7 @@ interface OnlineLobbyProps {
   room: OnlineClientSnapshot;
   connectionState: string;
   error: string | null;
+  onChangeNickname: (name: string) => void;
   onSend: (msg: ClientMessage) => void;
   onLeave: () => void;
 }
@@ -30,12 +32,36 @@ export const OnlineLobby: React.FC<OnlineLobbyProps> = ({
   room,
   connectionState,
   error,
+  onChangeNickname,
   onSend,
   onLeave,
 }) => {
   const [copied, setCopied] = useState(false);
   const [showTokenPicker, setShowTokenPicker] = useState(false);
   const [botDiffToAdd, setBotDiffToAdd] = useState<BotDifficulty>('medium');
+  const mySeat = room.seats.find((s) => s.seatId === room.yourSeatId);
+  const [nameDraft, setNameDraft] = useState<string>(() => mySeat?.name ?? '');
+  const [editingName, setEditingName] = useState(false);
+
+  useEffect(() => {
+    if (!editingName && mySeat?.name) {
+      setNameDraft(mySeat.name);
+    }
+  }, [mySeat?.name, editingName]);
+
+  const commitName = () => {
+    const clean = nameDraft.trim().slice(0, 18);
+    setEditingName(false);
+    if (!clean) {
+      setNameDraft(mySeat?.name ?? '');
+      return;
+    }
+    if (clean !== mySeat?.name) {
+      soundManager.playUiTick();
+      onChangeNickname(clean);
+      onSend({ type: 'UPDATE_SEAT', name: clean });
+    }
+  };
 
   const copyInvite = async () => {
     soundManager.playUiTick();
@@ -189,17 +215,63 @@ export const OnlineLobby: React.FC<OnlineLobbyProps> = ({
                           <TokenPiece tokenId={token.id} size="sm" ringColor={token.color} />
                         </button>
 
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-[#faf4ea] truncate">
-                              {seat.name}
-                            </span>
+                            {isMe && editingName ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  commitName();
+                                }}
+                                className="flex items-center gap-1.5 min-w-0"
+                              >
+                                <input
+                                  type="text"
+                                  value={nameDraft}
+                                  onChange={(e) => setNameDraft(e.target.value)}
+                                  onBlur={commitName}
+                                  maxLength={18}
+                                  autoFocus
+                                  placeholder="Your nickname"
+                                  className="w-36 sm:w-44 px-2 py-0.5 text-sm font-medium bg-[#1f1610] text-[#faf4ea] border border-[#d98a4e] rounded-md focus:outline-none"
+                                />
+                                <button
+                                  type="submit"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  className="p-1 rounded bg-[#c47438] text-[#170f0a] cursor-pointer"
+                                  aria-label="Save nickname"
+                                >
+                                  <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                                </button>
+                              </form>
+                            ) : (
+                              <>
+                                <span className="text-sm font-medium text-[#faf4ea] truncate">
+                                  {seat.name}
+                                </span>
+                                {isMe && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      soundManager.playUiTick();
+                                      setNameDraft(seat.name);
+                                      setEditingName(true);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#231912] hover:bg-[#312218] border border-[#f5efe6]/12 text-[10px] text-[#e6be8a] cursor-pointer transition-colors"
+                                    title="Edit your nickname"
+                                  >
+                                    <Pencil className="w-2.5 h-2.5" strokeWidth={1.8} />
+                                    <span>Rename</span>
+                                  </button>
+                                )}
+                              </>
+                            )}
                             {seatIsHost && (
                               <span className="text-[10px] px-1.5 py-0.5 rounded bg-[#2a1d14] text-[#e6be8a]">
                                 Host
                               </span>
                             )}
-                            {isMe && (
+                            {isMe && !editingName && (
                               <span className="text-[10px] text-[#8c7b6b]">You</span>
                             )}
                           </div>
@@ -244,25 +316,34 @@ export const OnlineLobby: React.FC<OnlineLobbyProps> = ({
 
                     {isMe && showTokenPicker && (
                       <div className="grid grid-cols-6 gap-1.5 pt-2 border-t border-[#f5efe6]/8">
-                        {ZAMBIA_TOKENS.map((t) => (
-                          <button
-                            key={t.id}
-                            type="button"
-                            onClick={() => {
-                              soundManager.playUiTick();
-                              onSend({ type: 'UPDATE_SEAT', tokenId: t.id });
-                              setShowTokenPicker(false);
-                            }}
-                            title={t.name}
-                            className={`h-10 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
-                              seat.tokenId === t.id
-                                ? 'bg-[#2a1d14] border-[#d98a4e]'
-                                : 'bg-[#1b130e] border-[#f5efe6]/8 hover:border-[#f5efe6]/20'
-                            }`}
-                          >
-                            <TokenPiece tokenId={t.id} size="xs" ringColor={t.color} />
-                          </button>
-                        ))}
+                        {ZAMBIA_TOKENS.map((t) => {
+                          const takenByOther = room.seats.some(
+                            (other) => other.seatId !== seat.seatId && other.tokenId === t.id,
+                          );
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              disabled={takenByOther}
+                              onClick={() => {
+                                if (takenByOther) return;
+                                soundManager.playUiTick();
+                                onSend({ type: 'UPDATE_SEAT', tokenId: t.id });
+                                setShowTokenPicker(false);
+                              }}
+                              title={takenByOther ? `${t.name} (taken)` : t.name}
+                              className={`h-10 rounded-lg border flex items-center justify-center transition-colors ${
+                                takenByOther
+                                  ? 'bg-[#120c08] border-[#f5efe6]/5 opacity-30 cursor-not-allowed'
+                                  : seat.tokenId === t.id
+                                    ? 'bg-[#2a1d14] border-[#d98a4e] cursor-pointer'
+                                    : 'bg-[#1b130e] border-[#f5efe6]/8 hover:border-[#f5efe6]/20 cursor-pointer'
+                              }`}
+                            >
+                              <TokenPiece tokenId={t.id} size="xs" ringColor={t.color} />
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
                   </div>

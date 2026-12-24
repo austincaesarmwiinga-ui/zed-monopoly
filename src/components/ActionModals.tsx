@@ -16,6 +16,8 @@ interface ActionModalsProps {
   state: GameState;
   /** When playing online, only allow controls when the active actor matches localPlayerId */
   localPlayerId?: string | null;
+  /** True while the Chance/Community Chest card is animating downward before resolving */
+  dismissingCard?: boolean;
   onBuy: () => void;
   onStartAuction: () => void;
   onBid: (playerId: string, amount: number) => void;
@@ -30,6 +32,7 @@ interface ActionModalsProps {
 export const ActionModals: React.FC<ActionModalsProps> = ({
   state,
   localPlayerId = null,
+  dismissingCard = false,
   onBuy,
   onStartAuction,
   onBid,
@@ -272,10 +275,16 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
   if (state.phase === 'ACTION_CARD' && state.activeCard) {
     const isChance = state.activeCard.deck === 'chance';
     return (
-      <div className="fixed inset-0 z-40 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-4">
+      <div
+        className={`fixed inset-0 z-40 flex items-center justify-center p-4 transition-opacity duration-250 ${
+          dismissingCard ? 'bg-black/0 backdrop-blur-none pointer-events-none' : 'bg-black/55 backdrop-blur-[2px]'
+        }`}
+      >
         <div
           key={state.activeCard.id}
-          className="linen-tile rounded-xl shadow-[0_24px_56px_rgba(0,0,0,0.65)] border border-[#3a2b20] w-full max-w-sm p-3 text-[#1f1610] animate-card-flip"
+          className={`linen-tile rounded-xl shadow-[0_24px_56px_rgba(0,0,0,0.65)] border border-[#3a2b20] w-full max-w-sm p-3 text-[#1f1610] ${
+            dismissingCard ? 'animate-card-dismiss-down' : 'animate-card-flip'
+          }`}
         >
           <div
             className="rounded-lg border p-5 text-center space-y-3"
@@ -302,7 +311,8 @@ export const ActionModals: React.FC<ActionModalsProps> = ({
             {canControlPlayer(currentPlayer.id, currentPlayer.isBot) ? (
               <button
                 onClick={onResolveCard}
-                className="mt-2 px-8 py-2.5 rounded-lg bg-[#241912] hover:bg-[#36261b] text-[#f5efe6] font-medium text-sm cursor-pointer transition-colors"
+                disabled={dismissingCard}
+                className="mt-2 px-8 py-2.5 rounded-lg bg-[#241912] hover:bg-[#36261b] disabled:opacity-50 text-[#f5efe6] font-medium text-sm cursor-pointer transition-colors"
               >
                 Continue
               </button>

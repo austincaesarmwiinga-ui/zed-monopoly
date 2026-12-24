@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowLeftRight, Check, KeyRound, Minus, Plus, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftRight, Check, KeyRound, Loader2, Minus, Plus, X } from 'lucide-react';
 import {
   COLOR_GROUP_META,
   JAIL_BAIL,
@@ -298,9 +298,19 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   const [activeEditor, setActiveEditor] = useState<SideActor>('me');
   const [reviewer, setReviewer] = useState<SideActor>(() => (incomingOffer ? 'me' : 'partner'));
   const [isCounterDraft, setIsCounterDraft] = useState(false);
+  const [botThinking, setBotThinking] = useState(false);
+  const botThinkTimerRef = useRef<number | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(() =>
     incomingOffer && partner ? `${partner.name} proposed a trade` : null,
   );
+
+  useEffect(() => {
+    return () => {
+      if (botThinkTimerRef.current !== null) {
+        window.clearTimeout(botThinkTimerRef.current);
+      }
+    };
+  }, []);
 
   const isTradable = (spaceId: number, ownerId: string) => {
     const prop = state.properties[spaceId];
@@ -361,14 +371,34 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   });
 
   const handleSendOffer = () => {
-    if (!hasAnySelection) return;
+    if (!hasAnySelection || botThinking) return;
     const offer = buildOffer();
 
     if (isOnline) {
       soundManager.playCardFlip();
       const { id: _ignored, ...payload } = offer;
+      if (partner.isBot) {
+        // Give the bot a natural thinking pause before sending the deal to the server
+        setBotThinking(true);
+        setStatusNote(null);
+        const thinkMs = 1150 + Math.floor(Math.random() * 550);
+        botThinkTimerRef.current = window.setTimeout(() => {
+          setBotThinking(false);
+          if (isCounterDraft && onCounterOnlineTrade) {
+            onCounterOnlineTrade(payload);
+            return;
+          }
+          if (onSendOnlineProposal) {
+            onSendOnlineProposal(payload);
+          }
+          onClose();
+        }, thinkMs);
+        return;
+      }
       if (isCounterDraft && onCounterOnlineTrade) {
         onCounterOnlineTrade(payload);
+        // Server clears/replaces pendingTrade; do NOT call onClose() which would send REJECT_TRADE!
+        return;
       } else if (onSendOnlineProposal) {
         onSendOnlineProposal(payload);
       }
@@ -377,28 +407,36 @@ export const TradeModal: React.FC<TradeModalProps> = ({
     }
 
     if (partner.isBot) {
-      const decision = evaluateBotTradeResponse(state, offer);
-      if (decision.action === 'accept') {
-        onExecuteTrade(offer);
-        onClose();
-        return;
-      }
-      if (decision.action === 'counter') {
-        soundManager.playCardFlip();
-        const c = decision.counterOffer;
-        setOfferProps(c.offerPropertyIds);
-        setRequestProps(c.requestPropertyIds);
-        setOfferCash(c.offerCash);
-        setRequestCash(c.requestCash);
-        setOfferJailCards(c.offerJailCards);
-        setRequestJailCards(c.requestJailCards);
-        setReviewer('me');
-        setStage('review');
-        setStatusNote(`${partner.name} sent a counter-offer`);
-        return;
-      }
-      soundManager.playUiTick();
-      setStatusNote(`${partner.name} rejected — ${decision.reason.toLowerCase()}`);
+      // Realistic bot contemplation delay before accepting, countering, or rejecting
+      soundManager.playCardFlip();
+      setBotThinking(true);
+      setStatusNote(null);
+      const thinkMs = 1200 + Math.floor(Math.random() * 650);
+      botThinkTimerRef.current = window.setTimeout(() => {
+        setBotThinking(false);
+        const decision = evaluateBotTradeResponse(state, offer);
+        if (decision.action === 'accept') {
+          onExecuteTrade(offer);
+          onClose();
+          return;
+        }
+        if (decision.action === 'counter') {
+          soundManager.playCardFlip();
+          const c = decision.counterOffer;
+          setOfferProps(c.offerPropertyIds);
+          setRequestProps(c.requestPropertyIds);
+          setOfferCash(c.offerCash);
+          setRequestCash(c.requestCash);
+          setOfferJailCards(c.offerJailCards);
+          setRequestJailCards(c.requestJailCards);
+          setReviewer('me');
+          setStage('review');
+          setStatusNote(`${partner.name} sent a counter-offer`);
+          return;
+        }
+        soundManager.playUiTick();
+        setStatusNote(`${partner.name} rejected — ${decision.reason.toLowerCase()}`);
+      }, thinkMs);
       return;
     }
 
@@ -417,7 +455,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   const handleAccept = () => {
     if (isOnline && onAcceptOnlineTrade) {
       onAcceptOnlineTrade();
-      onClose();
+      // Server clears pendingTrade on accept; do NOT call onClose() which would send REJECT_TRADE!
       return;
     }
     const offer = buildOffer();
@@ -437,6 +475,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
     soundManager.playUiTick();
     if (isOnline && onRejectOnlineTrade) {
       onRejectOnlineTrade();
+      return;
     }
     onClose();
   };
@@ -444,8 +483,9 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   const reviewerPlayer = reviewer === 'me' ? fromPlayer : partner;
   const editorPlayer = activeEditor === 'me' ? fromPlayer : partner;
 
-  const headerLine =
-    stage === 'review'
+  const headerLine = botThinking
+    ? `${partner.name} is considering your offer...`
+    : stage === 'review'
       ? statusNote ?? `${reviewerPlayer.name} to respond`
       : isCounterDraft
         ? `${editorPlayer.name} is countering`
@@ -454,7 +494,9 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   return (
     <div
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-5"
-      onClick={onClose}
+      onClick={() => {
+        if (!botThinking) onClose();
+      }}
     >
       <div
         className="w-full max-w-2xl flex flex-col gap-3 animate-sheet-rise"
@@ -502,7 +544,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
             selectedPropIds={offerProps}
             selectedCash={clampedOfferCash}
             selectedJailCards={clampedOfferJail}
-            editable={stage === 'compose'}
+            editable={stage === 'compose' && !botThinking}
             subtitle={stage === 'review' ? 'Gives' : 'Your card'}
             onToggleProp={(id) => toggleProp(offerProps, setOfferProps, id)}
             onChangeCash={(v) => {
@@ -523,7 +565,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
             selectedPropIds={requestProps}
             selectedCash={clampedRequestCash}
             selectedJailCards={clampedRequestJail}
-            editable={stage === 'compose'}
+            editable={stage === 'compose' && !botThinking}
             subtitle={stage === 'review' ? 'Gives' : 'Their card'}
             onToggleProp={(id) => toggleProp(requestProps, setRequestProps, id)}
             onChangeCash={(v) => {
@@ -538,8 +580,16 @@ export const TradeModal: React.FC<TradeModalProps> = ({
           />
         </div>
 
+        {/* Bot Contemplation Banner */}
+        {botThinking && (
+          <div className="px-3.5 py-2.5 rounded-xl bg-[#221710] border border-[#c87d44]/45 flex items-center justify-center gap-2.5 text-xs text-[#f2cfa0] animate-sheet-rise">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#d98a4e] shrink-0" strokeWidth={2} />
+            <span>{partner.name} is weighing the deal...</span>
+          </div>
+        )}
+
         {/* Quiet Inline Feedback (only on bot reject) */}
-        {stage === 'compose' && statusNote && (
+        {stage === 'compose' && !botThinking && statusNote && (
           <p className="text-xs text-[#e8a49c] px-1">{statusNote}</p>
         )}
 
@@ -548,18 +598,23 @@ export const TradeModal: React.FC<TradeModalProps> = ({
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
+              disabled={botThinking}
               onClick={onClose}
-              className="px-4 py-2.5 rounded-xl bg-[#221812] hover:bg-[#2d2018] border border-[#f5efe6]/10 text-xs font-medium text-[#d6c6b6] cursor-pointer transition-colors"
+              className="px-4 py-2.5 rounded-xl bg-[#221812] hover:bg-[#2d2018] disabled:opacity-40 border border-[#f5efe6]/10 text-xs font-medium text-[#d6c6b6] cursor-pointer disabled:cursor-not-allowed transition-colors"
             >
               Cancel
             </button>
             <button
               type="button"
-              disabled={!hasAnySelection}
+              disabled={!hasAnySelection || botThinking}
               onClick={handleSendOffer}
               className="px-5 py-2.5 rounded-xl bg-[#f2e8da] hover:bg-[#faf4ea] disabled:bg-[#2d221b] disabled:text-[#7c6d5f] text-[#170f0a] text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
             >
-              {isCounterDraft ? 'Send counter-offer' : 'Send offer'}
+              {botThinking
+                ? 'Waiting for reply...'
+                : isCounterDraft
+                  ? 'Send counter-offer'
+                  : 'Send offer'}
             </button>
           </div>
         ) : (

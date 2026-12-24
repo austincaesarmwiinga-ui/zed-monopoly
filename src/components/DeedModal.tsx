@@ -25,6 +25,8 @@ import { TokenPiece } from './TokenPiece';
 interface DeedModalProps {
   state: GameState;
   spaceId: number;
+  /** In online play, restrict build/mortgage controls strictly to the local player */
+  localPlayerId?: string | null;
   onClose: () => void;
   onBuildHouse: (spaceId: number) => void;
   onSellHouse: (spaceId: number) => void;
@@ -35,6 +37,7 @@ interface DeedModalProps {
 export const DeedModal: React.FC<DeedModalProps> = ({
   state,
   spaceId,
+  localPlayerId = null,
   onClose,
   onBuildHouse,
   onSellHouse,
@@ -45,7 +48,10 @@ export const DeedModal: React.FC<DeedModalProps> = ({
   const prop = state.properties[spaceId];
   const owner = prop?.ownerId ? state.players.find((p) => p.id === prop.ownerId) : null;
   const currentPlayer = state.players[state.currentPlayerIndex];
-  const isOwnerTurn = owner?.id === currentPlayer.id && !currentPlayer.isBot;
+  const isOwnerTurn =
+    owner?.id === currentPlayer.id &&
+    !currentPlayer.isBot &&
+    (localPlayerId === null || localPlayerId === currentPlayer.id);
   const colorMeta = space.colorGroup ? COLOR_GROUP_META[space.colorGroup] : null;
   const ownsFullSet =
     Boolean(isOwnerTurn && space.colorGroup && hasFullColorSet(state, currentPlayer.id, space.colorGroup));

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   Bot,
   Check,
   Globe,
@@ -110,6 +111,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
   const [activePresetId, setActivePresetId] = useState<string | null>('classic');
   const [openTokenPickerIdx, setOpenTokenPickerIdx] = useState<number | null>(null);
   const [previewTokenId, setPreviewTokenId] = useState<string>(ZAMBIA_TOKENS[0].id);
+  const [confirmOverwriteOpen, setConfirmOverwriteOpen] = useState(false);
 
   const [rules, setRules] = useState<HouseRules>({
     freeParkingJackpot: true,
@@ -704,18 +706,88 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
               onClick={() => {
                 soundManager.unlock();
                 soundManager.playUiTick();
+                if (hasSavedGame) {
+                  setConfirmOverwriteOpen(true);
+                  return;
+                }
                 onStartGame(players, rules);
               }}
               className="w-full py-3 bg-[#f2e8da] hover:bg-[#faf4ea] active:scale-[0.99] text-[#170f0a] font-semibold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer transition-[background-color,transform] duration-150"
             >
               <Play className="w-4 h-4 fill-current" />
-              Start match
+              {hasSavedGame ? 'Start new match' : 'Start match'}
             </button>
           </div>
             </>
           )}
         </div>
       </div>
+
+      {/* ================= OVERWRITE SAVED MATCH GUARDRAIL MODAL ================= */}
+      {confirmOverwriteOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-center justify-center p-4"
+          onClick={() => setConfirmOverwriteOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-[#241912] border border-[#c87d44]/50 shadow-[0_24px_56px_rgba(0,0,0,0.75)] overflow-hidden animate-sheet-rise"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#381d17] border-b border-[#b8463e]/35 px-4 py-3 flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-[#f2b579] shrink-0" strokeWidth={1.8} />
+              <h3 className="font-display text-sm font-semibold text-[#faf4ea]">
+                Ongoing match saved
+              </h3>
+            </div>
+
+            <div className="p-5 space-y-4">
+              <p className="text-xs sm:text-sm text-[#d9cab8] leading-relaxed">
+                You have an unfinished match in progress. Starting a new match will permanently erase your saved game.
+              </p>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundManager.unlock();
+                    soundManager.playUiTick();
+                    setConfirmOverwriteOpen(false);
+                    onResumeGame();
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#236b44] hover:bg-[#2a7d50] text-[#faf4ea] font-semibold text-xs sm:text-sm flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.8} />
+                  Resume saved match
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundManager.unlock();
+                    soundManager.playUiTick();
+                    setConfirmOverwriteOpen(false);
+                    onStartGame(players, rules);
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#471e19] hover:bg-[#5c251f] border border-[#b8463e]/45 text-[#f7c5bf] font-semibold text-xs sm:text-sm cursor-pointer transition-colors"
+                >
+                  Erase saved &amp; start new match
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundManager.playUiTick();
+                    setConfirmOverwriteOpen(false);
+                  }}
+                  className="w-full py-2 px-4 rounded-xl bg-transparent hover:bg-[#f5efe6]/8 text-[#a69584] hover:text-[#faf4ea] font-medium text-xs cursor-pointer transition-colors"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

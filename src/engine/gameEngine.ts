@@ -17,7 +17,9 @@ import { ALL_CARDS_BY_ID, CHANCE_CARDS, CHEST_CARDS } from '../data/zambiaCards'
 import {
   BoardSpace,
   CardDeckType,
+  CardMovePlan,
   ColorGroup,
+  GameCard,
   GameState,
   HouseRules,
   LogEntry,
@@ -537,7 +539,15 @@ export function rollDiceAndMove(state: GameState, forcedDice?: [number, number])
         'money',
       );
       next = chargePlayer(next, player.id, JAIL_BAIL, null, 'Jail Bail', true);
-      if (next.phase === 'DEBT') return next;
+      if (next.phase === 'DEBT' && next.pendingDebt) {
+        return {
+          ...next,
+          pendingDebt: {
+            ...next.pendingDebt,
+            postDebtMoveSteps: total,
+          },
+        };
+      }
     } else {
       next = updatePlayer(next, player.id, { jailTurns: player.jailTurns + 1 });
       next = { ...next, phase: 'END_TURN', rolledDoubles: false };
@@ -792,6 +802,43 @@ export function passAuction(state: GameState, playerId: string): GameState {
   };
 }
 
+/**
+ * Computes the exact board movement plan for a Chance / Community Chest card
+ * so both local and online UIs animate forward around corners (never backwards on advance)
+ * and visibly pay GO when crossing Space 0.
+ */
+export function getCardMovePlan(playerPos: number, card: GameCard): CardMovePlan | null {
+  switch (card.effect.kind) {
+    case 'move_to': {
+      const target = card.effect.spaceId;
+      const steps = (target - playerPos + 40) % 40;
+      const passesGo = card.effect.collectGo && steps > 0 && playerPos + steps >= 40;
+      return { fromPos: playerPos, toPos: target, direction: 'forward', steps, passesGo };
+    }
+    case 'move_back': {
+      const steps = card.effect.steps;
+      const toPos = (playerPos - steps + 40) % 40;
+      return { fromPos: playerPos, toPos, direction: 'backward', steps, passesGo: false };
+    }
+    case 'nearest_airport': {
+      const target = AIRPORT_IDS.find((id) => id > playerPos) ?? AIRPORT_IDS[0];
+      const steps = (target - playerPos + 40) % 40;
+      const passesGo = steps > 0 && playerPos + steps >= 40;
+      return { fromPos: playerPos, toPos: target, direction: 'forward', steps, passesGo };
+    }
+    case 'nearest_utility': {
+      const target = UTILITY_IDS.find((id) => id > playerPos) ?? UTILITY_IDS[0];
+      const steps = (target - playerPos + 40) % 40;
+      const passesGo = steps > 0 && playerPos + steps >= 40;
+      return { fromPos: playerPos, toPos: target, direction: 'forward', steps, passesGo };
+    }
+    case 'jail':
+      return { fromPos: playerPos, toPos: 10, direction: 'jail', steps: 0, passesGo: false };
+    default:
+      return null;
+  }
+}
+
 export function resolveActiveCard(state: GameState): GameState {
   if (state.phase !== 'ACTION_CARD' || !state.activeCard) return state;
   const card = state.activeCard;
@@ -950,6 +997,8 @@ export function resolveActiveCard(state: GameState): GameState {
         pendingDebt: {
           debtorId: player.id,
           creditorId: null,
+          payEachRecipientIds: others.map((o) => o.id),
+          payEachAmount: card.effect.amount,
           amount: totalCost,
           reason: card.title,
         },
@@ -1115,12 +1164,27 @@ export function dismissPendingTrade(state: GameState): GameState {
 
 export function payPendingDebt(state: GameState): GameState {
   if (state.phase !== 'DEBT' || !state.pendingDebt) return state;
-  const { debtorId, creditorId, amount, reason } = state.pendingDebt;
+  const {
+    debtorId,
+    creditorId,
+    payEachRecipientIds,
+    payEachAmount,
+    postDebtMoveSteps,
+    amount,
+    reason,
+  } = state.pendingDebt;
   const debtor = getPlayerById(state, debtorId)!;
   if (debtor.cash < amount) return state;
 
   let next = updatePlayer(state, debtorId, { cash: debtor.cash - amount });
-  if (creditorId) {
+  if (payEachRecipientIds && payEachRecipientIds.length > 0 && payEachAmount) {
+    for (const rid of payEachRecipientIds) {
+      const rec = getPlayerById(next, rid);
+      if (rec && !rec.bankrupt) {
+        next = updatePlayer(next, rid, { cash: rec.cash + payEachAmount });
+      }
+    }
+  } else if (creditorId) {
     const creditor = getPlayerById(next, creditorId)!;
     next = updatePlayer(next, creditorId, { cash: creditor.cash + amount });
   } else if (next.rules.freeParkingJackpot) {
@@ -1129,10 +1193,38 @@ export function payPendingDebt(state: GameState): GameState {
 
   next = { ...next, pendingDebt: null, phase: 'END_TURN' };
   next = appendLog(next, `${debtor.name} settled their ${formatKwacha(amount)} debt (${reason}).`, 'money');
+
+  // If this debt came from 3rd-turn Jail bail, complete the player's rolled move now!
+  if (postDebtMoveSteps && postDebtMoveSteps > 0) {
+    const updatedDebtor = getPlayerById(next, debtorId)!;
+    const oldPos = updatedDebtor.position;
+    const newPos = (oldPos + postDebtMoveSteps) % 40;
+    const passedGo = oldPos + postDebtMoveSteps >= 40;
+    const cashBonus = passedGo
+      ? newPos === 0 && next.rules.exactGoBonus
+        ? GO_SALARY * 2
+        : GO_SALARY
+      : 0;
+    next = updatePlayer(next, debtorId, {
+      position: newPos,
+      cash: updatedDebtor.cash + cashBonus,
+    });
+    const dest = ZAMBIA_BOARD[newPos];
+    next = appendLog(
+      next,
+      `${debtor.name} moved ${postDebtMoveSteps} spaces out of Jail → landed on ${dest.name}.`,
+      'info',
+    );
+    return resolveLanding(next, debtorId, postDebtMoveSteps);
+  }
+
   next = withNotice(next, {
     kind: creditorId ? 'rent' : 'paid',
     title: `Debt settled · ${reason}`,
-    subtitle: `${debtor.name} paid balance`,
+    subtitle:
+      payEachRecipientIds && payEachRecipientIds.length > 0
+        ? `${debtor.name} paid each player`
+        : `${debtor.name} paid balance`,
     amount,
     fromPlayerId: debtorId,
     toPlayerId: creditorId ?? undefined,

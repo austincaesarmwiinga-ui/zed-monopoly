@@ -25,6 +25,8 @@ interface Dice3DProps {
   speedMultiplier?: number;
   rollKey: number;
   throwVector?: DiceThrowVector | null;
+  /** 1 = Double, 2 = Second Double!, 3 = Third Double · Jail! */
+  doublesStreak?: number;
 }
 
 const PIP_LAYOUT: Record<number, number[]> = {
@@ -368,8 +370,8 @@ export const InteractiveDiceReady: React.FC<{
       samples.shift();
     }
 
-    if (dist > 4.5 && now - lastRattleAtRef.current > 76) {
-      const intensity = Math.min(1, dist / 26);
+    if (dist > 10 && now - lastRattleAtRef.current > 155) {
+      const intensity = Math.min(0.8, dist / 34);
       soundManager.playDiceRattle(intensity);
       lastRattleAtRef.current = now;
     }
@@ -460,6 +462,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
   speedMultiplier = 1,
   rollKey,
   throwVector,
+  doublesStreak,
 }) => {
   const die0Refs = useRef<DieDomRefs>({ wrap: null, shadow: null, lift: null, cube: null });
   const die1Refs = useRef<DieDomRefs>({ wrap: null, shadow: null, lift: null, cube: null });
@@ -514,6 +517,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
           z: initPose ? Math.max(48, initPose.z) : 82 + idx * 14 + throwVector.shakeEnergy * 28,
           vz: 115 + throwVector.shakeEnergy * 110 + Math.random() * 40,
           lastImpactAt: -1,
+          lastWallImpactAt: -1,
           startRx,
           startRy,
           startRz,
@@ -545,6 +549,7 @@ export const Dice3D: React.FC<Dice3DProps> = ({
         z: 118 + idx * 18 + Math.random() * 14,
         vz: 115 + Math.random() * 50,
         lastImpactAt: -1,
+        lastWallImpactAt: -1,
         startRx: target.x - extraSpinsX + (Math.random() - 0.5) * 70,
         startRy: target.y - extraSpinsY + (Math.random() - 0.5) * 70,
         startRz: endRz + (idx === 0 ? -150 : 180),
@@ -586,8 +591,8 @@ export const Dice3D: React.FC<Dice3DProps> = ({
           if (p.z <= 0) {
             p.z = 0;
             const impactSpeed = Math.abs(p.vz);
-            if (impactSpeed > 85 && elapsedSec - p.lastImpactAt > 0.06) {
-              const intensity = Math.min(1, impactSpeed / 740);
+            if (impactSpeed > 115 && elapsedSec - p.lastImpactAt > 0.09) {
+              const intensity = Math.min(1, impactSpeed / 780);
               soundManager.playDiceImpact(intensity, idx);
               p.lastImpactAt = elapsedSec;
             }
@@ -614,22 +619,38 @@ export const Dice3D: React.FC<Dice3DProps> = ({
 
           if (p.x > wallX) {
             p.x = wallX;
-            p.vx = -Math.abs(p.vx) * 0.65;
-            soundManager.playDiceImpact(0.45, idx);
+            const hitSpd = Math.abs(p.vx);
+            p.vx = -hitSpd * 0.65;
+            if (hitSpd > 70 && elapsedSec - p.lastWallImpactAt > 0.12) {
+              soundManager.playDiceImpact(Math.min(0.6, hitSpd / 700), idx);
+              p.lastWallImpactAt = elapsedSec;
+            }
           } else if (p.x < -wallX) {
             p.x = -wallX;
-            p.vx = Math.abs(p.vx) * 0.65;
-            soundManager.playDiceImpact(0.45, idx);
+            const hitSpd = Math.abs(p.vx);
+            p.vx = hitSpd * 0.65;
+            if (hitSpd > 70 && elapsedSec - p.lastWallImpactAt > 0.12) {
+              soundManager.playDiceImpact(Math.min(0.6, hitSpd / 700), idx);
+              p.lastWallImpactAt = elapsedSec;
+            }
           }
 
           if (p.y > wallY) {
             p.y = wallY;
-            p.vy = -Math.abs(p.vy) * 0.65;
-            soundManager.playDiceImpact(0.45, idx);
+            const hitSpd = Math.abs(p.vy);
+            p.vy = -hitSpd * 0.65;
+            if (hitSpd > 70 && elapsedSec - p.lastWallImpactAt > 0.12) {
+              soundManager.playDiceImpact(Math.min(0.6, hitSpd / 700), idx);
+              p.lastWallImpactAt = elapsedSec;
+            }
           } else if (p.y < -wallY) {
             p.y = -wallY;
-            p.vy = Math.abs(p.vy) * 0.65;
-            soundManager.playDiceImpact(0.45, idx);
+            const hitSpd = Math.abs(p.vy);
+            p.vy = hitSpd * 0.65;
+            if (hitSpd > 70 && elapsedSec - p.lastWallImpactAt > 0.12) {
+              soundManager.playDiceImpact(Math.min(0.6, hitSpd / 700), idx);
+              p.lastWallImpactAt = elapsedSec;
+            }
           }
 
           x = p.x;
@@ -692,6 +713,15 @@ export const Dice3D: React.FC<Dice3DProps> = ({
 
   const isDoubles = values[0] === values[1];
   const isPopped = phase === 'settled';
+  const streak = doublesStreak ?? (isDoubles ? 1 : 0);
+  const doublesLabel =
+    streak >= 3 ? 'Third Double · Jail!' : streak === 2 ? 'Second Double!' : 'Double';
+  const doublesBadgeClass =
+    streak >= 3
+      ? 'bg-[#4f1614]/96 text-[#ffd3ce] border-[#e05248]'
+      : streak === 2
+        ? 'bg-[#3d230d]/96 text-[#ffd594] border-[#e69a3c]'
+        : 'bg-[#241912]/95 text-[#f4c686] border-[#c87d44]';
 
   return (
     <div className="absolute inset-0 flex flex-col items-center justify-center z-40 pointer-events-none">
@@ -701,8 +731,10 @@ export const Dice3D: React.FC<Dice3DProps> = ({
       </div>
 
       {isPopped && isDoubles && (
-        <div className="mt-1 px-4 py-1 rounded-md bg-[#241912]/95 text-[#f4c686] border border-[#c87d44] font-display text-sm sm:text-base font-semibold tracking-wide shadow-[0_8px_20px_rgba(0,0,0,0.55)] animate-roll-badge">
-          Double
+        <div
+          className={`mt-1 px-4 py-1 rounded-md border font-display text-sm sm:text-base font-semibold tracking-wide shadow-[0_8px_20px_rgba(0,0,0,0.55)] animate-roll-badge ${doublesBadgeClass}`}
+        >
+          {doublesLabel}
         </div>
       )}
     </div>

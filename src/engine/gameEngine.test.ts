@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ZAMBIA_BOARD } from '../data/zambiaBoard';
+import { ALL_CARDS_BY_ID } from '../data/zambiaCards';
 import {
   buildHouse,
   buyCurrentProperty,
@@ -7,12 +8,15 @@ import {
   createInitialGameState,
   declareBankruptcy,
   endTurn,
+  getCardMovePlan,
   getColorGroupHouseTotal,
   getNextBuildableSpaceInGroup,
   getNextSellableSpaceInGroup,
   mortgageProperty,
   passAuction,
+  payPendingDebt,
   placeAuctionBid,
+  resolveActiveCard,
   rollDiceAndMove,
   sellHouse,
   startAuction,
@@ -235,5 +239,97 @@ describe('Zambia Monopoly Engine', () => {
       state = next;
     }
     expect(state.turnNumber).toBeGreaterThanOrEqual(1);
+  });
+
+  it('computes forward card movement plans around the board and flags passing GO', () => {
+    // From Space 36 (Chance) to Livingstone (Space 26): must go forward 30 spaces passing GO, never backwards
+    const toLivingstone = getCardMovePlan(36, ALL_CARDS_BY_ID['ch-4']);
+    expect(toLivingstone).toEqual({
+      fromPos: 36,
+      toPos: 26,
+      direction: 'forward',
+      steps: 30,
+      passesGo: true,
+    });
+
+    // From Space 36 (Chance) to Lusaka (Space 39): near forward 3 spaces, does not pass GO
+    const toLusaka = getCardMovePlan(36, ALL_CARDS_BY_ID['ch-1']);
+    expect(toLusaka).toEqual({
+      fromPos: 36,
+      toPos: 39,
+      direction: 'forward',
+      steps: 3,
+      passesGo: false,
+    });
+
+    // Go back 3 spaces from Space 7 -> Space 4
+    const goBack = getCardMovePlan(7, ALL_CARDS_BY_ID['ch-7']);
+    expect(goBack).toEqual({
+      fromPos: 7,
+      toPos: 4,
+      direction: 'backward',
+      steps: 3,
+      passesGo: false,
+    });
+
+    // Nearest airport from Space 36 -> KKIA (Space 5), passes GO
+    const nearestAirport = getCardMovePlan(36, ALL_CARDS_BY_ID['ch-5']);
+    expect(nearestAirport).toEqual({
+      fromPos: 36,
+      toPos: 5,
+      direction: 'forward',
+      steps: 9,
+      passesGo: true,
+    });
+  });
+
+  it('distributes pay_each Chance card debt to other players instead of Free Parking', () => {
+    let state = createInitialGameState(
+      [
+        { name: 'Chanda', isBot: false, tokenId: 'eagle' },
+        { name: 'Mutale', isBot: true, tokenId: 'copper' },
+        { name: 'Bwalya', isBot: true, tokenId: 'drum' },
+      ],
+      DEFAULT_RULES,
+    );
+    const initialPot = state.freeParkingPot;
+    state.players[0].cash = 600; // Cannot afford K500 x 2 = K1,000
+    state.phase = 'ACTION_CARD';
+    state.activeCard = ALL_CARDS_BY_ID['ch-12']; // Pay each player K500
+
+    state = resolveActiveCard(state);
+    expect(state.phase).toBe('DEBT');
+    expect(state.pendingDebt?.amount).toBe(1000);
+    expect(state.pendingDebt?.payEachRecipientIds).toEqual(['p-2', 'p-3']);
+
+    // Player raises cash (e.g. via mortgage) and settles debt
+    state.players[0].cash = 1200;
+    state = payPendingDebt(state);
+    expect(state.phase).toBe('END_TURN');
+    expect(state.players[0].cash).toBe(200);
+    expect(state.players[1].cash).toBe(15500);
+    expect(state.players[2].cash).toBe(15500);
+    expect(state.freeParkingPot).toBe(initialPot);
+  });
+
+  it('moves player after settling 3rd-turn Jail bail debt', () => {
+    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES);
+    state.players[0].position = 10;
+    state.players[0].inJail = true;
+    state.players[0].jailTurns = 2;
+    state.players[0].cash = 200; // Short of K500 bail
+
+    // Rolls 1+3 = 4 (non-doubles on 3rd turn) -> enters DEBT with postDebtMoveSteps: 4
+    state = rollDiceAndMove(state, [1, 3]);
+    expect(state.phase).toBe('DEBT');
+    expect(state.pendingDebt?.postDebtMoveSteps).toBe(4);
+    expect(state.players[0].position).toBe(10);
+
+    // Raise cash and settle bail -> should move 4 spaces to Space 14
+    state.players[0].cash = 700;
+    state = payPendingDebt(state);
+    expect(state.players[0].position).toBe(14);
+    expect(state.players[0].cash).toBe(200);
+    expect(state.phase).toBe('BUY_OR_AUCTION');
   });
 });

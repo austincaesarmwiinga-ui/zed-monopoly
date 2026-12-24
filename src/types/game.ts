@@ -52,6 +52,14 @@ export type CardEffect =
   | { kind: 'collect_from_each'; amount: number }
   | { kind: 'pay_each'; amount: number };
 
+export interface CardMovePlan {
+  fromPos: number;
+  toPos: number;
+  direction: 'forward' | 'backward' | 'jail';
+  steps: number;
+  passesGo: boolean;
+}
+
 export interface GameCard {
   id: string;
   deck: CardDeckType;
@@ -137,7 +145,12 @@ export interface LogEntry {
 
 export interface PendingDebt {
   debtorId: string;
-  creditorId: string | null; // null = Bank
+  creditorId: string | null; // null = Bank (unless payEachRecipientIds is set)
+  /** When set (e.g. "pay each player" Chance card), settling debt pays each recipient `payEachAmount` */
+  payEachRecipientIds?: string[];
+  payEachAmount?: number;
+  /** When set (e.g. 3rd Jail turn bail shortfall), settling debt moves the player forward this many spaces */
+  postDebtMoveSteps?: number;
   amount: number;
   reason: string;
 }
