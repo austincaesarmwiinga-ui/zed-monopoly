@@ -39,6 +39,12 @@ import { TradeModal } from './components/TradeModal';
 import { JAIL_BAIL, ZAMBIA_BOARD, ZAMBIA_TOKENS, formatKwacha } from './data/zambiaBoard';
 import { runBotStep, shouldBotLeaveJail } from './engine/botAI';
 import {
+  ensureBotPersonalities,
+  generateBotChatterForTransition,
+  generateBotRepliesToUser,
+  makeChatMessage,
+} from './engine/botPersonality';
+import {
   buildHouse,
   buyCurrentProperty,
   canBuildHouse,
@@ -63,7 +69,7 @@ import {
   useJailCard,
 } from './engine/gameEngine';
 import { getRoomCodeFromUrl, useOnlineRoom } from './online/useOnlineRoom';
-import { ColorGroup, GameState, HouseRules, PlayerSetupConfig, TabletopNotice } from './types/game';
+import { ChatMessage, ColorGroup, GameState, HouseRules, PlayerSetupConfig, TabletopNotice } from './types/game';
 import type { OnlineActionBroadcast } from './types/online';
 import { soundManager } from './utils/sound';
 import { clearSavedGameState, loadGameState, saveGameState } from './utils/storage';
@@ -162,8 +168,11 @@ export function App() {
   const [showChatPopup, setShowChatPopup] = useState(false);
   const [chatDraft, setChatDraft] = useState('');
   const [lastSeenChatCount, setLastSeenChatCount] = useState(0);
+  const [botsMuted, setBotsMuted] = useState(false);
   const desktopChatEndRef = useRef<HTMLDivElement | null>(null);
   const popupChatEndRef = useRef<HTMLDivElement | null>(null);
+  const prevLocalStateForChatRef = useRef<GameState | null>(null);
+  const botChatTimersRef = useRef<number[]>([]);
 
   // Floating cash deltas per player
   const [cashDeltas, setCashDeltas] = useState<Record<string, { amount: number; key: number }>>({});
@@ -600,25 +609,88 @@ export function App() {
     }
   }, [isOnlinePlaying, online.room, drainOnlineAnimQueue]);
 
-  // Track unread chat messages & auto-scroll visible chat views
-  const onlineChatCount = online.room?.chat.length ?? 0;
-  useEffect(() => {
-    if (isOnlinePlaying && (isDesktop || showChatPopup)) {
-      setLastSeenChatCount(onlineChatCount);
-    }
-  }, [isOnlinePlaying, isDesktop, showChatPopup, onlineChatCount]);
+  // Track unread chat messages & auto-scroll visible chat views (Online + Offline Bot games)
+  const hasOfflineBots = !isOnlinePlaying && Boolean(gameState?.players.some((p) => p.isBot));
+  const isChatEnabled = isOnlinePlaying || hasOfflineBots;
+  const chatMessages: ChatMessage[] = isOnlinePlaying
+    ? (online.room?.chat ?? [])
+    : (localGameState?.chat ?? []);
+  const chatCount = chatMessages.length;
 
   useEffect(() => {
-    if (!isOnlinePlaying) return;
+    if (isChatEnabled && (isDesktop || showChatPopup)) {
+      setLastSeenChatCount(chatCount);
+    }
+  }, [isChatEnabled, isDesktop, showChatPopup, chatCount]);
+
+  useEffect(() => {
+    if (!isChatEnabled) return;
     if (isDesktop) {
       desktopChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
     if (showChatPopup) {
       popupChatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
     }
-  }, [onlineChatCount, isOnlinePlaying, isDesktop, showChatPopup]);
+  }, [chatCount, isChatEnabled, isDesktop, showChatPopup]);
 
-  const unreadChatCount = isOnlinePlaying ? Math.max(0, onlineChatCount - lastSeenChatCount) : 0;
+  const unreadChatCount = isChatEnabled ? Math.max(0, chatCount - lastSeenChatCount) : 0;
+
+  const clearPendingBotChat = useCallback(() => {
+    for (const id of botChatTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    botChatTimersRef.current = [];
+  }, []);
+
+  const scheduleOfflineBotMessages = useCallback(
+    (messages: ChatMessage[], firstDelayMs = 360, gapMs = 950) => {
+      if (messages.length === 0) return;
+      const spd = speedRef.current;
+      messages.forEach((msg, index) => {
+        const delay = Math.round((firstDelayMs + index * gapMs) / spd);
+        const timerId = window.setTimeout(() => {
+          botChatTimersRef.current = botChatTimersRef.current.filter((t) => t !== timerId);
+          setGameState((prev) => {
+            if (!prev) return prev;
+            const nextChat = [...(prev.chat ?? []), msg].slice(-100);
+            return { ...prev, chat: nextChat };
+          });
+        }, delay);
+        botChatTimersRef.current.push(timerId);
+      });
+    },
+    [],
+  );
+
+  // Clear pending bot chat timers on unmount or when muting bots
+  useEffect(() => {
+    if (botsMuted) {
+      clearPendingBotChat();
+    }
+  }, [botsMuted, clearPendingBotChat]);
+
+  useEffect(() => {
+    return () => clearPendingBotChat();
+  }, [clearPendingBotChat]);
+
+  // High-energy offline bot chatter driven by game state transitions
+  useEffect(() => {
+    if (isOnlinePlaying || !localGameState) {
+      prevLocalStateForChatRef.current = null;
+      return;
+    }
+    const prev = prevLocalStateForChatRef.current;
+    prevLocalStateForChatRef.current = localGameState;
+
+    if (botsMuted || !localGameState.players.some((p) => p.isBot)) return;
+
+    const recentTexts = (localGameState.chat ?? []).slice(-28).map((m) => m.text);
+    const prevForDiff = prev && prev.id === localGameState.id ? prev : null;
+    const generated = generateBotChatterForTransition(prevForDiff, localGameState, recentTexts);
+    if (generated.length > 0) {
+      scheduleOfflineBotMessages(generated, prevForDiff ? 320 : 450, 950);
+    }
+  }, [isOnlinePlaying, localGameState, botsMuted, scheduleOfflineBotMessages]);
 
   useEffect(() => {
     speedRef.current = speedMultiplier;
@@ -1107,10 +1179,47 @@ export function App() {
 
   const handleSendChat = (text: string, isReaction = false) => {
     const clean = text.trim();
-    if (!clean || !isOnlinePlaying) return;
+    if (!clean) return;
+    if (isOnlinePlaying) {
+      soundManager.playUiTick();
+      online.send({ type: 'CHAT', text: clean, isReaction });
+      if (!isReaction) setChatDraft('');
+      return;
+    }
+    if (!hasOfflineBots || !localGameState) return;
     soundManager.playUiTick();
-    online.send({ type: 'CHAT', text: clean, isReaction });
     if (!isReaction) setChatDraft('');
+
+    const humans = localGameState.players.filter((p) => !p.isBot);
+    const active = localGameState.players[localGameState.currentPlayerIndex];
+    const humanSpeaker =
+      (active && !active.isBot ? active : null) ??
+      humans.find((p) => !p.bankrupt) ??
+      humans[0] ??
+      null;
+
+    const senderName = humanSpeaker ? humanSpeaker.name : 'Spectator';
+    const senderColor = humanSpeaker ? humanSpeaker.token.color : '#d98a4e';
+    const userMsg = makeChatMessage(senderName, senderColor, clean, isReaction);
+
+    setGameState((prev) => {
+      if (!prev) return prev;
+      return { ...prev, chat: [...(prev.chat ?? []), userMsg].slice(-100) };
+    });
+
+    if (!botsMuted) {
+      const recentTexts = [...(localGameState.chat ?? []).slice(-25).map((m) => m.text), clean];
+      const replies = generateBotRepliesToUser(
+        localGameState,
+        senderName,
+        clean,
+        isReaction,
+        recentTexts,
+      );
+      if (replies.length > 0) {
+        scheduleOfflineBotMessages(replies, 650, 950);
+      }
+    }
   };
 
   const toggleSfx = () => {
@@ -1151,18 +1260,22 @@ export function App() {
 
   const handleStartGame = (configs: PlayerSetupConfig[], rules: HouseRules) => {
     cancelAnimations();
+    clearPendingBotChat();
     soundManager.unlock();
     prevCashRef.current = {};
     lastNoticeSeqRef.current = 0;
+    prevLocalStateForChatRef.current = null;
+    setLastSeenChatCount(0);
     setGameState(createInitialGameState(configs, rules));
   };
 
   const handleResumeGame = () => {
     cancelAnimations();
+    clearPendingBotChat();
     soundManager.unlock();
     const saved = loadGameState();
     if (saved) {
-      const migrated: GameState = {
+      const migratedWithTokens: GameState = {
         ...saved,
         players: saved.players.map((p, idx) => {
           const fresh =
@@ -1171,17 +1284,24 @@ export function App() {
           return { ...p, token: fresh };
         }),
       };
+      const migrated = ensureBotPersonalities(migratedWithTokens);
       prevCashRef.current = Object.fromEntries(migrated.players.map((p) => [p.id, p.cash]));
       lastNoticeSeqRef.current = migrated.lastNotice?.seq ?? 0;
+      prevLocalStateForChatRef.current = migrated;
+      setLastSeenChatCount(migrated.chat?.length ?? 0);
       setGameState(migrated);
     }
   };
 
   const handleNewGame = () => {
     cancelAnimations();
+    clearPendingBotChat();
     clearSavedGameState();
     setHasSavedGame(false);
     setGameState(null);
+    prevLocalStateForChatRef.current = null;
+    setLastSeenChatCount(0);
+    setShowChatPopup(false);
     setSelectedSpaceId(null);
     setShowProperties(false);
     setBoardBuildMode('none');
@@ -1374,7 +1494,7 @@ export function App() {
             })}
           </div>
 
-          {isOnlinePlaying && (
+          {isChatEnabled && (
             <button
               onClick={() => {
                 soundManager.playUiTick();
@@ -1465,7 +1585,7 @@ export function App() {
               </button>
             )}
 
-            {!isDesktop && isOnlinePlaying && (
+            {!isDesktop && isChatEnabled && (
               <button
                 onClick={() => {
                   soundManager.playUiTick();
@@ -1586,26 +1706,51 @@ export function App() {
           )}
         </div>
 
-        {/* Always-Visible Tabletop Chat Box on Desktop (Online Mode) */}
-        {isDesktop && isOnlinePlaying && (
+        {/* Always-Visible Tabletop Chat Box on Desktop (Online + Offline Bot Games) */}
+        {isDesktop && isChatEnabled && (
           <div className="flex-1 min-h-0 flex flex-col rounded-xl bg-[#18100b]/92 border border-[#f5efe6]/10 overflow-hidden my-0.5">
-            <div className="px-2.5 py-1.5 border-b border-[#f5efe6]/8 bg-[#140d09] flex items-center justify-between shrink-0">
+            <div className="px-2.5 py-1.5 border-b border-[#f5efe6]/8 bg-[#140d09] flex items-center justify-between gap-1 shrink-0">
               <span className="flex items-center gap-1.5 text-[11px] font-semibold text-[#e6be8a]">
                 <MessageCircle className="w-3.5 h-3.5 text-[#d98a4e]" strokeWidth={1.7} />
                 Table chat
               </span>
-              <span className="font-mono-num text-[10px] text-[#8c7b6b]">
-                {onlineChatCount}
-              </span>
+              <div className="flex items-center gap-1.5">
+                {hasOfflineBots && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundManager.playUiTick();
+                      setBotsMuted((m) => !m);
+                    }}
+                    title={botsMuted ? 'Unmute bot chatter' : 'Mute bot chatter'}
+                    aria-label={botsMuted ? 'Unmute bot chatter' : 'Mute bot chatter'}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9.5px] font-medium border cursor-pointer transition-colors ${
+                      botsMuted
+                        ? 'bg-[#381d17] border-[#b8463e]/45 text-[#f2a69e]'
+                        : 'bg-[#241912] border-[#f5efe6]/10 text-[#b8a999] hover:text-[#faf4ea]'
+                    }`}
+                  >
+                    {botsMuted ? (
+                      <VolumeX className="w-2.5 h-2.5" strokeWidth={1.8} />
+                    ) : (
+                      <Volume2 className="w-2.5 h-2.5" strokeWidth={1.8} />
+                    )}
+                    <span>{botsMuted ? 'Muted' : 'Bots'}</span>
+                  </button>
+                )}
+                <span className="font-mono-num text-[10px] text-[#8c7b6b]">
+                  {chatCount}
+                </span>
+              </div>
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-2 space-y-1.5">
-              {(online.room?.chat ?? []).length === 0 ? (
+              {chatMessages.length === 0 ? (
                 <p className="text-[10.5px] text-[#7c6d5f] py-4 text-center leading-snug">
                   Say hello or send a quick reaction
                 </p>
               ) : (
-                (online.room?.chat ?? []).map((m) => (
+                chatMessages.map((m) => (
                   <div
                     key={m.id}
                     className="px-2 py-1.5 rounded-lg bg-[#120c08]/90 border border-[#f5efe6]/6 text-[11px] space-y-0.5"
@@ -2006,7 +2151,7 @@ export function App() {
       )}
 
       {/* ================= MOBILE TABLE CHAT POPUP MODAL ================= */}
-      {showChatPopup && isOnlinePlaying && (
+      {showChatPopup && isChatEnabled && (
         <div
           className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4"
           onClick={() => setShowChatPopup(false)}
@@ -2020,23 +2165,48 @@ export function App() {
                 <MessageCircle className="w-4 h-4 text-[#d98a4e]" strokeWidth={1.7} />
                 Table chat
               </span>
-              <button
-                type="button"
-                onClick={() => setShowChatPopup(false)}
-                className="p-1 text-[#a69584] hover:text-[#f5efe6] hover:bg-[#f5efe6]/10 rounded-lg cursor-pointer"
-                aria-label="Close chat"
-              >
-                <X className="w-4.5 h-4.5" strokeWidth={1.6} />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {hasOfflineBots && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundManager.playUiTick();
+                      setBotsMuted((m) => !m);
+                    }}
+                    title={botsMuted ? 'Unmute bot chatter' : 'Mute bot chatter'}
+                    aria-label={botsMuted ? 'Unmute bot chatter' : 'Mute bot chatter'}
+                    className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium border cursor-pointer transition-colors ${
+                      botsMuted
+                        ? 'bg-[#381d17] border-[#b8463e]/45 text-[#f2a69e]'
+                        : 'bg-[#241912] border-[#f5efe6]/10 text-[#b8a999] hover:text-[#faf4ea]'
+                    }`}
+                  >
+                    {botsMuted ? (
+                      <VolumeX className="w-3 h-3" strokeWidth={1.8} />
+                    ) : (
+                      <Volume2 className="w-3 h-3" strokeWidth={1.8} />
+                    )}
+                    <span>{botsMuted ? 'Muted' : 'Mute bots'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowChatPopup(false)}
+                  className="p-1 text-[#a69584] hover:text-[#f5efe6] hover:bg-[#f5efe6]/10 rounded-lg cursor-pointer"
+                  aria-label="Close chat"
+                >
+                  <X className="w-4.5 h-4.5" strokeWidth={1.6} />
+                </button>
+              </div>
             </div>
 
             <div className="flex-1 min-h-0 overflow-y-auto thin-scroll p-3 space-y-2">
-              {(online.room?.chat ?? []).length === 0 ? (
+              {chatMessages.length === 0 ? (
                 <p className="text-xs text-[#7c6d5f] py-8 text-center">
                   Send a quick reaction or message to the table
                 </p>
               ) : (
-                (online.room?.chat ?? []).map((m) => (
+                chatMessages.map((m) => (
                   <div
                     key={m.id}
                     className="px-3 py-2 rounded-lg bg-[#160f0a] border border-[#f5efe6]/8 text-xs space-y-0.5"

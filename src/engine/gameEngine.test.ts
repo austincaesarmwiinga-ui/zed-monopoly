@@ -27,6 +27,11 @@ import {
   runBotStep,
   shouldBotLeaveJail,
 } from './botAI';
+import {
+  ensureBotPersonalities,
+  generateBotChatterForTransition,
+  generateBotRepliesToUser,
+} from './botPersonality';
 
 const DEFAULT_RULES = {
   freeParkingJackpot: true,
@@ -331,5 +336,46 @@ describe('Zambia Monopoly Engine', () => {
     expect(state.players[0].position).toBe(14);
     expect(state.players[0].cash).toBe(200);
     expect(state.phase).toBe('BUY_OR_AUCTION');
+  });
+
+  it('auto-assigns unique personalities to bots and generates offline bot chatter & replies', () => {
+    const allBots = [
+      { name: 'Chanda', isBot: true, botDifficulty: 'easy' as const, tokenId: 'eagle' },
+      { name: 'Mutale', isBot: true, botDifficulty: 'medium' as const, tokenId: 'copper' },
+      { name: 'Bwalya', isBot: true, botDifficulty: 'hard' as const, tokenId: 'drum' },
+      { name: 'Mwamba', isBot: true, botDifficulty: 'hard' as const, tokenId: 'falls' },
+    ];
+    let state = createInitialGameState(allBots, DEFAULT_RULES);
+    const assigned = state.players.map((p) => p.botPersonality);
+    expect(assigned.every(Boolean)).toBe(true);
+    expect(new Set(assigned).size).toBe(4);
+
+    // Opening banter on match start
+    const opening = generateBotChatterForTransition(null, state, []);
+    expect(opening.length).toBe(2);
+    expect(opening[0].senderName).not.toBe(opening[1].senderName);
+
+    // Rent banter: p-1 lands on p-2's property -> both bots banter
+    state.properties[3] = { ownerId: 'p-2', houses: 0, mortgaged: false };
+    const beforeRent = state;
+    const afterRent = rollDiceAndMove(beforeRent, [1, 2]);
+    const rentChat = generateBotChatterForTransition(beforeRent, afterRent, []);
+    expect(rentChat.length).toBe(2);
+    expect(rentChat.map((m) => m.senderName).sort()).toEqual(['Chanda', 'Mutale']);
+
+    // Spectator message mentioning a specific bot gets a reply from that bot
+    const replies = generateBotRepliesToUser(afterRent, 'Spectator', 'Hey Bwalya, nice move!', false, []);
+    expect(replies.length).toBeGreaterThanOrEqual(1);
+    expect(replies[0].senderName).toBe('Bwalya');
+
+    // ensureBotPersonalities backfills legacy saved games
+    const legacy = {
+      ...state,
+      chat: undefined,
+      players: state.players.map((p) => ({ ...p, botPersonality: undefined })),
+    };
+    const migrated = ensureBotPersonalities(legacy);
+    expect(migrated.players.every((p) => Boolean(p.botPersonality))).toBe(true);
+    expect(Array.isArray(migrated.chat)).toBe(true);
   });
 });

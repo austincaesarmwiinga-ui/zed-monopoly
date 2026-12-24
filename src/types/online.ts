@@ -1,4 +1,5 @@
-import { BotDifficulty, GameState, HouseRules, TradeOffer } from './game';
+import { BotDifficulty, ChatMessage, GameState, HouseRules, TradeOffer } from './game';
+export type { ChatMessage };
 
 export type RoomVisibility = 'private' | 'public';
 export type RoomStatus = 'lobby' | 'playing' | 'finished';
@@ -14,15 +15,6 @@ export interface OnlineSeat {
   isBot: boolean;
   botDifficulty?: BotDifficulty;
   connected: boolean;
-}
-
-export interface ChatMessage {
-  id: string;
-  senderName: string;
-  senderColor: string;
-  text: string;
-  isReaction?: boolean;
-  timestamp: number;
 }
 
 export interface PublicRoomSummary {

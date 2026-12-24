@@ -5,6 +5,7 @@ import {
   getGroupSpaceIds,
 } from '../data/zambiaBoard';
 import { BotDifficulty, ColorGroup, GameState, Player, TradeOffer } from '../types/game';
+import { getPersonalityTraits } from './botPersonality';
 import {
   buildHouse,
   buyCurrentProperty,
@@ -179,19 +180,21 @@ export function computeOpponentBoardDanger(state: GameState, botId: string): {
  */
 export function shouldBotLeaveJail(state: GameState, bot: Player): 'card' | 'bail' | 'stay' {
   const diff = getBotDifficulty(bot);
+  const traits = getPersonalityTraits(bot);
   const { dangerScore, unownedCount } = computeOpponentBoardDanger(state, bot.id);
 
-  // Hard bots intentionally hide in Jail during dangerous late games!
-  if (diff === 'hard' && dangerScore >= 2400 && unownedCount <= 7) {
+  // Hard bots intentionally hide in Jail during dangerous late games (Accountants hide sooner, Gamblers less)
+  if (diff === 'hard' && dangerScore >= Math.round(2400 * traits.jailDangerMultiplier) && unownedCount <= 7) {
     return 'stay';
   }
-  if (diff === 'medium' && dangerScore >= 4500 && unownedCount <= 5) {
+  if (diff === 'medium' && dangerScore >= Math.round(4500 * traits.jailDangerMultiplier) && unownedCount <= 5) {
     return 'stay';
   }
 
   if (bot.getOutOfJailCards > 0) return 'card';
 
-  const bailBuffer = diff === 'hard' ? 1400 : diff === 'medium' ? 2200 : 2800;
+  const baseBailBuffer = diff === 'hard' ? 1400 : diff === 'medium' ? 2200 : 2800;
+  const bailBuffer = Math.max(800, baseBailBuffer + traits.reserveDelta);
   if (bot.cash >= JAIL_BAIL + bailBuffer) {
     return 'bail';
   }
@@ -226,7 +229,8 @@ export function shouldBotAcceptTrade(state: GameState, offer: TradeOffer): boole
     outgoingValue += prop?.mortgaged ? Math.round(val * 0.65) : val;
   }
 
-  const threshold = diff === 'easy' ? 0.82 : diff === 'hard' ? 1.04 : 0.95;
+  const baseThreshold = diff === 'easy' ? 0.82 : diff === 'hard' ? 1.04 : 0.95;
+  const threshold = Math.max(0.75, baseThreshold + getPersonalityTraits(bot).tradeThresholdDelta);
   return incomingValue >= outgoingValue * threshold && (incomingValue > 0 || outgoingValue === 0);
 }
 
@@ -259,7 +263,8 @@ export function evaluateBotTradeResponse(state: GameState, offer: TradeOffer): B
     return { action: 'reject', reason: 'Not enough cash to cover that request' };
   }
 
-  const acceptThreshold = diff === 'easy' ? 0.82 : diff === 'hard' ? 1.04 : 0.95;
+  const baseAcceptThreshold = diff === 'easy' ? 0.82 : diff === 'hard' ? 1.04 : 0.95;
+  const acceptThreshold = Math.max(0.75, baseAcceptThreshold + getPersonalityTraits(bot).tradeThresholdDelta);
   if (incomingValue >= outgoingValue * acceptThreshold && (incomingValue > 0 || outgoingValue === 0)) {
     return { action: 'accept' };
   }
@@ -350,8 +355,9 @@ export function findProactiveBotTrade(state: GameState, bot: Player): TradeOffer
   const diff = getBotDifficulty(bot);
   if (diff === 'easy') return null;
 
-  // Respect cooldown so bots never spam trade popups
-  const cooldown = diff === 'hard' ? 3 : 4;
+  // Respect cooldown so bots never spam trade popups (Diplomats reach out slightly more often)
+  const traits = getPersonalityTraits(bot);
+  const cooldown = Math.max(2, (diff === 'hard' ? 3 : 4) + traits.proactiveTradeCooldownDelta);
   const lastTurn = state.lastBotTradeTurnByPlayer?.[bot.id] ?? -99;
   if (state.turnNumber - lastTurn < cooldown) return null;
 
@@ -467,12 +473,14 @@ export function runBotStep(state: GameState): GameState | null {
     if (!bidder || !bidder.isBot) return null;
 
     const diff = getBotDifficulty(bidder);
+    const traits = getPersonalityTraits(bidder);
     const space = ZAMBIA_BOARD[state.auction.spaceId];
     const basePrice = space.price ?? 1000;
     const evalVal = evaluatePropertyValue(state, bidderId, state.auction.spaceId, 'acquire');
 
-    const reserve = diff === 'hard' ? 600 : diff === 'medium' ? 1100 : 2000;
-    const capMultiplier = diff === 'hard' ? 1.28 : diff === 'medium' ? 1.12 : 0.82;
+    const baseReserve = diff === 'hard' ? 600 : diff === 'medium' ? 1100 : 2000;
+    const reserve = Math.max(300, baseReserve + traits.reserveDelta);
+    const capMultiplier = (diff === 'hard' ? 1.28 : diff === 'medium' ? 1.12 : 0.82) * traits.bidMultiplier;
     let maxBid = Math.min(bidder.cash - reserve, Math.round(evalVal * capMultiplier));
 
     // Hard bots refuse to let rivals steal a property below 72% of face value
@@ -527,6 +535,7 @@ export function runBotStep(state: GameState): GameState | null {
   const player = getCurrentPlayer(state);
   if (!player.isBot || player.bankrupt) return null;
   const diff = getBotDifficulty(player);
+  const traits = getPersonalityTraits(player);
 
   // 3. ROLL phase (Jail decisions + roll)
   if (state.phase === 'ROLL') {
@@ -549,7 +558,8 @@ export function runBotStep(state: GameState): GameState | null {
     const price = space.price ?? 0;
     const value = evaluatePropertyValue(state, player.id, space.id, 'acquire');
 
-    const reserve = diff === 'hard' ? 600 : diff === 'medium' ? 1200 : 2200;
+    const baseReserve = diff === 'hard' ? 600 : diff === 'medium' ? 1200 : 2200;
+    const reserve = Math.max(300, baseReserve + traits.reserveDelta);
     const wantsHighPriority = value >= price * 1.25;
 
     if (player.cash >= price && (player.cash - price >= reserve || wantsHighPriority)) {
@@ -587,7 +597,8 @@ export function runBotStep(state: GameState): GameState | null {
     }
 
     // 6b. Build houses evenly, prioritizing highest-ROI monopolies (Orange/Red/Yellow first!)
-    const buildBuffer = diff === 'hard' ? 1200 : diff === 'medium' ? 2200 : 3800;
+    const baseBuildBuffer = diff === 'hard' ? 1200 : diff === 'medium' ? 2200 : 3800;
+    const buildBuffer = Math.max(800, baseBuildBuffer + traits.buildBufferDelta);
     const buildable = ZAMBIA_BOARD.filter(
       (s) =>
         canBuildHouse(state, player.id, s.id) &&

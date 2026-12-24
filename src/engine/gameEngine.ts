@@ -16,6 +16,7 @@ import {
 import { ALL_CARDS_BY_ID, CHANCE_CARDS, CHEST_CARDS } from '../data/zambiaCards';
 import {
   BoardSpace,
+  BotPersonality,
   CardDeckType,
   CardMovePlan,
   ColorGroup,
@@ -78,13 +79,27 @@ export function createInitialGameState(
   configs: PlayerSetupConfig[],
   rules: HouseRules,
 ): GameState {
+  const personalityPool = shuffle<BotPersonality>([
+    'shark',
+    'diplomat',
+    'gambler',
+    'accountant',
+    'showboat',
+    'underdog',
+  ]);
+  let botPersonalityIdx = 0;
+
   const players: Player[] = configs.map((cfg, idx) => {
     const token = ZAMBIA_TOKENS.find((t) => t.id === cfg.tokenId) ?? ZAMBIA_TOKENS[idx % ZAMBIA_TOKENS.length];
+    const assignedPersonality = cfg.isBot
+      ? (cfg.botPersonality ?? personalityPool[botPersonalityIdx++ % personalityPool.length])
+      : undefined;
     return {
       id: `p-${idx + 1}`,
       name: cfg.name.trim() || `Player ${idx + 1}`,
       isBot: cfg.isBot,
       botDifficulty: cfg.isBot ? (cfg.botDifficulty ?? 'medium') : undefined,
+      botPersonality: assignedPersonality,
       token,
       cash: STARTING_CASH,
       position: 0,
@@ -145,6 +160,7 @@ export function createInitialGameState(
     pendingDebt: null,
     winnerId: null,
     logs: initialLogs,
+    chat: [],
   };
 }
 

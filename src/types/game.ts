@@ -79,11 +79,29 @@ export interface TokenDef {
 
 export type BotDifficulty = 'easy' | 'medium' | 'hard';
 
+export type BotPersonality =
+  | 'shark'
+  | 'diplomat'
+  | 'gambler'
+  | 'accountant'
+  | 'showboat'
+  | 'underdog';
+
+export interface ChatMessage {
+  id: string;
+  senderName: string;
+  senderColor: string;
+  text: string;
+  isReaction?: boolean;
+  timestamp: number;
+}
+
 export interface Player {
   id: string;
   name: string;
   isBot: boolean;
   botDifficulty?: BotDifficulty;
+  botPersonality?: BotPersonality;
   token: TokenDef;
   cash: number;
   position: number;
@@ -188,6 +206,8 @@ export interface GameState {
   pendingDebt: PendingDebt | null;
   winnerId: string | null;
   logs: LogEntry[];
+  /** Offline tabletop chat history (persisted with saved local matches, capped at 100) */
+  chat?: ChatMessage[];
   /** Structured on-table event slip for rent, taxes, earnings, purchases & jail */
   lastNotice?: TabletopNotice;
   /** Used to trigger UI/sound events cleanly */
@@ -214,5 +234,6 @@ export interface PlayerSetupConfig {
   name: string;
   isBot: boolean;
   botDifficulty?: BotDifficulty;
+  botPersonality?: BotPersonality;
   tokenId: string;
 }
