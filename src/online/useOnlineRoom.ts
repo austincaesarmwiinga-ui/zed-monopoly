@@ -28,9 +28,9 @@ function getOrCreateSessionId(): string {
 
 function loadNickname(): string {
   try {
-    return window.localStorage.getItem(NICKNAME_KEY) || 'Chanda';
+    return window.localStorage.getItem(NICKNAME_KEY) || 'Austin';
   } catch {
-    return 'Chanda';
+    return 'Austin';
   }
 }
 
@@ -75,7 +75,7 @@ export function useOnlineRoom() {
     typeof window !== 'undefined' ? getOrCreateSessionId() : 'server',
   );
   const [nickname, setNicknameState] = useState<string>(() =>
-    typeof window !== 'undefined' ? loadNickname() : 'Chanda',
+    typeof window !== 'undefined' ? loadNickname() : 'Austin',
   );
   const [activeRoomCode, setActiveRoomCode] = useState<string | null>(null);
   const [room, setRoom] = useState<OnlineClientSnapshot | null>(null);

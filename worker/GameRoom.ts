@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { ZAMBIA_TOKENS } from '../src/data/zambiaBoard';
-import { evaluateBotTradeResponse, runBotStep } from '../src/engine/botAI';
+import { evaluateBotTradeResponse, runBotStep, shouldBotLeaveJail } from '../src/engine/botAI';
 import {
   buildHouse,
   buyCurrentProperty,
@@ -49,7 +49,7 @@ interface WsAttachment {
   sessionId: string;
 }
 
-const BOT_NAMES = ['Mutale', 'Bwalya', 'Mwamba', 'Thandiwe', 'Kabwe', 'Chanda'];
+const BOT_NAMES = ['Austin', 'Mwamba', 'Zewe', 'Dorcas', 'Michelle', 'Mubanga'];
 
 const DEFAULT_RULES: HouseRules = {
   freeParkingJackpot: true,
@@ -326,7 +326,12 @@ export class GameRoom extends DurableObject<WorkerEnv> {
   private async scheduleBotAlarmIfNeeded(extraDelayMs = 0): Promise<void> {
     if (!this.room || this.room.status !== 'playing' || !this.room.gameState) return;
     const gs = this.room.gameState;
-    if (gs.phase === 'GAME_OVER' || gs.pendingTrade) return;
+    if (gs.phase === 'GAME_OVER') return;
+
+    const pendingTradeToBot = Boolean(
+      gs.pendingTrade && gs.players.find((p) => p.id === gs.pendingTrade!.toPlayerId)?.isBot,
+    );
+    if (gs.pendingTrade && !pendingTradeToBot) return;
 
     const currentPlayer = gs.players[gs.currentPlayerIndex];
     const auctionBotTurn =
@@ -340,9 +345,10 @@ export class GameRoom extends DurableObject<WorkerEnv> {
       gs.pendingDebt &&
       gs.players.find((p) => p.id === gs.pendingDebt!.debtorId)?.isBot;
 
-    if (currentPlayer?.isBot || auctionBotTurn || debtBotTurn) {
-      const baseDelay =
-        gs.phase === 'ACTION_CARD'
+    if (pendingTradeToBot || currentPlayer?.isBot || auctionBotTurn || debtBotTurn) {
+      const baseDelay = pendingTradeToBot
+        ? 3200
+        : gs.phase === 'ACTION_CARD'
           ? 2800
           : gs.phase === 'ROLL' || gs.phase === 'BUY_OR_AUCTION'
             ? 2200
@@ -356,13 +362,40 @@ export class GameRoom extends DurableObject<WorkerEnv> {
   async alarm(): Promise<void> {
     if (!this.room || this.room.status !== 'playing' || !this.room.gameState) return;
     const gs = this.room.gameState;
-    if (gs.phase === 'GAME_OVER' || gs.pendingTrade) return;
+    if (gs.phase === 'GAME_OVER') return;
+
+    const pendingTradeToBot = Boolean(
+      gs.pendingTrade && gs.players.find((p) => p.id === gs.pendingTrade!.toPlayerId)?.isBot,
+    );
+    if (gs.pendingTrade && !pendingTradeToBot) return;
 
     const currentPlayer = gs.players[gs.currentPlayerIndex];
     let nextState = gs;
     let extraDelayMs = 0;
 
-    if (currentPlayer?.isBot && gs.phase === 'ROLL') {
+    if (pendingTradeToBot) {
+      const stepped = runBotStep(gs);
+      if (!stepped) return;
+      nextState = stepped;
+      extraDelayMs = 1400; // Give players a beat to enjoy the Deal Sealed crest
+    } else if (currentPlayer?.isBot && gs.phase === 'ROLL') {
+      if (currentPlayer.inJail) {
+        const jailMove = shouldBotLeaveJail(gs, currentPlayer);
+        if (jailMove === 'card') {
+          this.room.gameState = useJailCard(gs);
+          this.persist();
+          this.broadcastRoomState();
+          await this.scheduleBotAlarmIfNeeded();
+          return;
+        }
+        if (jailMove === 'bail') {
+          this.room.gameState = payJailBail(gs);
+          this.persist();
+          this.broadcastRoomState();
+          await this.scheduleBotAlarmIfNeeded();
+          return;
+        }
+      }
       // Roll authoritatively on the server and broadcast full roll animation metadata!
       const d1 = Math.floor(Math.random() * 6) + 1;
       const d2 = Math.floor(Math.random() * 6) + 1;
@@ -596,7 +629,7 @@ export class GameRoom extends DurableObject<WorkerEnv> {
         this.persist();
         await this.syncRegistry();
         this.broadcastRoomState();
-        await this.scheduleBotAlarmIfNeeded();
+        await this.scheduleBotAlarmIfNeeded(3200);
         return;
       }
       return;

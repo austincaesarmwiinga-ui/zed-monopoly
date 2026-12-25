@@ -173,9 +173,17 @@ export interface PendingDebt {
   reason: string;
 }
 
+export interface OpeningRollEntry {
+  playerId: string;
+  dice: [number, number];
+  total: number;
+  tieBreaker?: [number, number];
+  isWinner: boolean;
+}
+
 export interface TabletopNotice {
   seq: number;
-  kind: 'rent' | 'paid' | 'earned' | 'buy' | 'jail' | 'trade';
+  kind: 'rent' | 'paid' | 'earned' | 'buy' | 'jail' | 'trade' | 'opening_roll';
   title: string;
   subtitle?: string;
   amount?: number;
@@ -185,6 +193,7 @@ export interface TabletopNotice {
     fromSummary: string;
     toSummary: string;
   };
+  openingRolls?: OpeningRollEntry[];
 }
 
 export interface GameState {
@@ -205,8 +214,12 @@ export interface GameState {
   pendingSpaceId: number | null;
   auction: AuctionState | null;
   pendingTrade: TradeOffer | null;
-  /** Tracks last turn number each bot initiated a trade to avoid spam */
+  /** Tracks last turn number each bot initiated a human-facing trade to avoid spam */
   lastBotTradeTurnByPlayer?: Record<string, number>;
+  /** Tracks last turn number each bot executed a bot-to-bot trade */
+  lastBotToBotTradeTurnByPlayer?: Record<string, number>;
+  /** Remembers rejected bot trade signatures so bots pivot or sweeten instead of repeating */
+  rejectedBotDeals?: Record<string, { turn: number; cashSweetener: number }>;
   pendingDebt: PendingDebt | null;
   winnerId: string | null;
   logs: LogEntry[];

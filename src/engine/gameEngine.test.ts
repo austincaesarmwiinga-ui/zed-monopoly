@@ -64,7 +64,7 @@ describe('Zambia Monopoly Engine', () => {
   });
 
   it('allows rolling, buying a property, and paying rent with monopoly bonus', () => {
-    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES);
+    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES, { randomizeFirstPlayer: false });
     // Player 1 rolls 1+2 = 3 -> lands on Nakonde (id 3, K600)
     state = rollDiceAndMove(state, [1, 2]);
     expect(state.players[0].position).toBe(3);
@@ -86,7 +86,7 @@ describe('Zambia Monopoly Engine', () => {
   });
 
   it('supports auctions and bidding to completion', () => {
-    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES);
+    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES, { randomizeFirstPlayer: false });
     state = rollDiceAndMove(state, [1, 2]); // Nakonde
     state = startAuction(state);
     expect(state.phase).toBe('AUCTION');
@@ -238,7 +238,7 @@ describe('Zambia Monopoly Engine', () => {
   });
 
   it('allows AI bots to play a turn cleanly without crashing', () => {
-    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES);
+    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES, { randomizeFirstPlayer: false });
     state = rollDiceAndMove(state, [1, 3]); // tax K2,000
     state = endTurn(state);
     expect(state.currentPlayerIndex).toBe(1); // Bot turn
@@ -301,6 +301,7 @@ describe('Zambia Monopoly Engine', () => {
         { name: 'Bwalya', isBot: true, tokenId: 'drum' },
       ],
       DEFAULT_RULES,
+      { randomizeFirstPlayer: false },
     );
     const initialPot = state.freeParkingPot;
     state.players[0].cash = 600; // Cannot afford K500 x 2 = K1,000
@@ -323,7 +324,7 @@ describe('Zambia Monopoly Engine', () => {
   });
 
   it('moves player after settling 3rd-turn Jail bail debt', () => {
-    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES);
+    let state = createInitialGameState(TWO_PLAYERS, DEFAULT_RULES, { randomizeFirstPlayer: false });
     state.players[0].position = 10;
     state.players[0].inJail = true;
     state.players[0].jailTurns = 2;
@@ -350,7 +351,7 @@ describe('Zambia Monopoly Engine', () => {
       { name: 'Bwalya', isBot: true, botDifficulty: 'hard' as const, tokenId: 'drum' },
       { name: 'Mwamba', isBot: true, botDifficulty: 'hard' as const, tokenId: 'falls' },
     ];
-    let state = createInitialGameState(allBots, DEFAULT_RULES);
+    let state = createInitialGameState(allBots, DEFAULT_RULES, { randomizeFirstPlayer: false });
     const assigned = state.players.map((p) => p.botPersonality);
     expect(assigned.every(Boolean)).toBe(true);
     expect(new Set(assigned).size).toBe(4);
@@ -550,9 +551,10 @@ describe('Zambia Monopoly Engine', () => {
     );
 
     // Put HardBot in END_TURN with a Green monopoly (31, 32, 34; houseCost K2,000) and a dead singleton (6; mortgage K500)
+    // Cash K1,600 + K500 mortgage = K2,100 < K2,000 house + reserve, so it must NOT mortgage/unmortgage in a loop!
     state.currentPlayerIndex = 1;
     state.phase = 'END_TURN';
-    state.players[1].cash = 2500;
+    state.players[1].cash = 1600;
     state.properties[31] = { ownerId: 'p-2', houses: 0, mortgaged: false };
     state.properties[32] = { ownerId: 'p-2', houses: 0, mortgaged: false };
     state.properties[34] = { ownerId: 'p-2', houses: 0, mortgaged: false };
@@ -569,6 +571,35 @@ describe('Zambia Monopoly Engine', () => {
     // Turn must finish promptly without burning cash in a mortgage/unmortgage loop
     expect(state.currentPlayerIndex).toBe(0);
     expect(steps).toBeLessThanOrEqual(3);
-    expect(state.players[1].cash).toBe(2500);
+    expect(state.players[1].cash).toBe(1600);
+    expect(state.properties[6].mortgaged).toBe(false);
+  });
+
+  it('uses an opening dice roll-off to pick the highest roller as starting player', () => {
+    const fourPlayers = [
+      { name: 'Austin', isBot: false, tokenId: 'eagle' },
+      { name: 'Mwamba', isBot: true, botDifficulty: 'hard' as const, tokenId: 'copper' },
+      { name: 'Zewe', isBot: true, botDifficulty: 'hard' as const, tokenId: 'drum' },
+      { name: 'Dorcas', isBot: true, botDifficulty: 'hard' as const, tokenId: 'jeep' },
+    ];
+    const starters = new Set<number>();
+    for (let i = 0; i < 40; i++) {
+      const state = createInitialGameState(fourPlayers, DEFAULT_RULES);
+      starters.add(state.currentPlayerIndex);
+      expect(state.lastNotice?.kind).toBe('opening_roll');
+      const rolls = state.lastNotice?.openingRolls ?? [];
+      expect(rolls).toHaveLength(4);
+      const winnerEntry = rolls[state.currentPlayerIndex];
+      expect(winnerEntry.isWinner).toBe(true);
+      expect(winnerEntry.total).toBe(winnerEntry.dice[0] + winnerEntry.dice[1]);
+      // Winner must have the unique highest roll in the final roll-off!
+      for (let j = 0; j < rolls.length; j++) {
+        if (j !== state.currentPlayerIndex) {
+          expect(winnerEntry.total).toBeGreaterThanOrEqual(rolls[j].total);
+        }
+      }
+    }
+    // Across 40 fair roll-offs, multiple different seats must start first
+    expect(starters.size).toBeGreaterThanOrEqual(3);
   });
 });

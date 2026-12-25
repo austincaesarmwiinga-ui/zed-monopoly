@@ -18,10 +18,11 @@ export const TradeWatchBanner: React.FC<TradeWatchBannerProps> = ({
   isProposer,
   onCancelTrade,
 }) => {
-  const [expanded, setExpanded] = useState(false);
-
   const fromPlayer = state.players.find((p) => p.id === offer.fromPlayerId);
   const toPlayer = state.players.find((p) => p.id === offer.toPlayerId);
+  const isBotToBotDeal = Boolean(fromPlayer?.isBot && toPlayer?.isBot);
+  const [expanded, setExpanded] = useState(isBotToBotDeal);
+
   if (!fromPlayer || !toPlayer) return null;
 
   const fromSummary = formatTradeSideSummary(
@@ -100,10 +101,15 @@ export const TradeWatchBanner: React.FC<TradeWatchBannerProps> = ({
             <ArrowLeftRight className="w-3.5 h-3.5 text-[#d98a4e] shrink-0" strokeWidth={1.8} />
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#faf4ea] leading-tight">
+                {isBotToBotDeal && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#e6a45c] animate-pulse shrink-0" />
+                )}
                 <span className="truncate">
                   {isProposer
                     ? `Waiting for ${toPlayer.name}`
-                    : `Live trade · ${fromPlayer.name} → ${toPlayer.name}`}
+                    : isBotToBotDeal
+                      ? `Live deal · ${fromPlayer.name} ↔ ${toPlayer.name}`
+                      : `Live trade · ${fromPlayer.name} → ${toPlayer.name}`}
                 </span>
               </div>
               <p className="text-[10.5px] text-[#c7b6a4] truncate mt-0.5 leading-tight">

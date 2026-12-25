@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Handshake } from 'lucide-react';
+import { ArrowRight, Dices, Handshake } from 'lucide-react';
 import {
   COLOR_GROUP_META,
   ZAMBIA_BOARD,
@@ -799,8 +799,75 @@ export const Board: React.FC<BoardProps> = ({
             </div>
           )}
 
-          {/* Non-Blocking Tabletop Event Slip (Distinctive Deal Sealed Crest for Trades) */}
-          {activeNotice && !diceOverlay && activeNotice.kind === 'trade' ? (
+          {/* Non-Blocking Tabletop Event Slip (Opening Dice Roll-Off, Deal Sealed Crest, or Event Notice) */}
+          {activeNotice && !diceOverlay && activeNotice.kind === 'opening_roll' && activeNotice.openingRolls ? (
+            <div
+              key={activeNotice.seq}
+              className="absolute inset-x-3 sm:inset-x-6 top-1/2 -translate-y-1/2 z-35 pointer-events-none flex justify-center animate-sheet-rise"
+            >
+              <div className="w-full max-w-[265px] sm:max-w-[305px] rounded-2xl bg-[#1d130d]/97 border border-[#d98a4e]/75 px-4 py-3.5 shadow-[0_18px_42px_rgba(0,0,0,0.72),0_0_24px_rgba(200,125,68,0.24)] text-center">
+                <div className="inline-flex items-center justify-center w-9 h-9 rounded-full bg-[#2b1d14] border border-[#d98a4e]/70 mb-1.5">
+                  <Dices className="w-4.5 h-4.5 text-[#f4cfa0]" strokeWidth={1.8} />
+                </div>
+                <p className="font-display text-sm sm:text-base font-bold tracking-wide text-[#f4cfa0] leading-tight">
+                  {activeNotice.title}
+                </p>
+                {activeNotice.subtitle && (
+                  <p className="text-[10.5px] text-[#b8a999] mt-0.5 leading-tight">
+                    {activeNotice.subtitle}
+                  </p>
+                )}
+
+                <div className="mt-2.5 pt-2 border-t border-[#f5efe6]/10 space-y-1.5 text-left">
+                  {activeNotice.openingRolls.map((entry) => {
+                    const p = state.players.find((pl) => pl.id === entry.playerId);
+                    if (!p) return null;
+                    return (
+                      <div
+                        key={entry.playerId}
+                        className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg ${
+                          entry.isWinner
+                            ? 'bg-[#2e1f14] border border-[#d98a4e]/60'
+                            : 'bg-[#140e0a]/70 border border-transparent'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: p.token.color }}
+                          />
+                          <span
+                            className={`text-[11px] truncate ${
+                              entry.isWinner ? 'font-semibold text-[#faf4ea]' : 'text-[#c7b6a4]'
+                            }`}
+                          >
+                            {p.name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0 font-mono-num">
+                          <span className="text-[10px] text-[#9c8c7c]">
+                            {entry.dice[0]}+{entry.dice[1]}
+                          </span>
+                          <span
+                            className={`text-[11px] font-bold min-w-[20px] text-right ${
+                              entry.isWinner ? 'text-[#f4cfa0]' : 'text-[#d6c6b6]'
+                            }`}
+                          >
+                            {entry.total}
+                          </span>
+                          {entry.tieBreaker && (
+                            <span className="text-[9.5px] text-[#d98a4e]">
+                              (TB {entry.tieBreaker[0] + entry.tieBreaker[1]})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          ) : activeNotice && !diceOverlay && activeNotice.kind === 'trade' ? (
             <div
               key={activeNotice.seq}
               className="absolute inset-x-3 sm:inset-x-6 top-1/2 -translate-y-1/2 z-35 pointer-events-none flex justify-center animate-sheet-rise"

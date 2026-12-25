@@ -32,7 +32,7 @@ interface SetupScreenProps {
   onJoinOnlineRoom: (code: string) => void;
 }
 
-const DEFAULT_NAMES = ['Chanda', 'Mutale', 'Bwalya', 'Mwamba', 'Thandiwe', 'Kabwe'];
+const DEFAULT_NAMES = ['Austin', 'Mwamba', 'Zewe', 'Dorcas', 'Michelle', 'Mubanga'];
 
 interface MatchPreset {
   id: string;
@@ -48,10 +48,10 @@ const MATCH_PRESETS: MatchPreset[] = [
     label: 'Classic 4',
     detail: 'You + Easy, Med, Hard',
     players: [
-      { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
-      { name: 'Mutale', isBot: true, botDifficulty: 'easy', tokenId: ZAMBIA_TOKENS[1].id },
-      { name: 'Bwalya', isBot: true, botDifficulty: 'medium', tokenId: ZAMBIA_TOKENS[2].id },
-      { name: 'Mwamba', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[3].id },
+      { name: 'Austin', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
+      { name: 'Mwamba', isBot: true, botDifficulty: 'easy', tokenId: ZAMBIA_TOKENS[1].id },
+      { name: 'Zewe', isBot: true, botDifficulty: 'medium', tokenId: ZAMBIA_TOKENS[2].id },
+      { name: 'Dorcas', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[3].id },
     ],
   },
   {
@@ -59,7 +59,7 @@ const MATCH_PRESETS: MatchPreset[] = [
     label: '1v1 Duel',
     detail: 'You vs Hard Tycoon',
     players: [
-      { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
+      { name: 'Austin', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
       { name: 'Mwamba', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[1].id },
     ],
   },
@@ -68,10 +68,10 @@ const MATCH_PRESETS: MatchPreset[] = [
     label: 'Tycoon Table',
     detail: 'You vs 3 Hard bots',
     players: [
-      { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
-      { name: 'Mutale', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[1].id },
-      { name: 'Bwalya', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[2].id },
-      { name: 'Thandiwe', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[4].id },
+      { name: 'Austin', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
+      { name: 'Mwamba', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[1].id },
+      { name: 'Zewe', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[2].id },
+      { name: 'Dorcas', isBot: true, botDifficulty: 'hard', tokenId: ZAMBIA_TOKENS[4].id },
     ],
   },
   {
@@ -79,8 +79,8 @@ const MATCH_PRESETS: MatchPreset[] = [
     label: 'Pass & Play',
     detail: '2 local players',
     players: [
-      { name: 'Chanda', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
-      { name: 'Mutale', isBot: false, tokenId: ZAMBIA_TOKENS[1].id },
+      { name: 'Austin', isBot: false, tokenId: ZAMBIA_TOKENS[0].id },
+      { name: 'Mwamba', isBot: false, tokenId: ZAMBIA_TOKENS[1].id },
     ],
   },
 ];
@@ -141,10 +141,13 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
     const usedTokens = new Set(players.map((p) => p.tokenId));
     const nextToken = ZAMBIA_TOKENS.find((t) => !usedTokens.has(t.id)) ?? ZAMBIA_TOKENS[0];
     const idx = players.length;
+    const usedNames = new Set(players.map((p) => p.name.trim().toLowerCase()));
+    const nextName =
+      DEFAULT_NAMES.find((n) => !usedNames.has(n.toLowerCase())) ?? `Player ${idx + 1}`;
     setPlayers([
       ...players,
       {
-        name: DEFAULT_NAMES[idx] ?? `Player ${idx + 1}`,
+        name: nextName,
         isBot: true,
         botDifficulty: 'medium',
         tokenId: nextToken.id,
@@ -579,7 +582,7 @@ export const SetupScreen: React.FC<SetupScreenProps> = ({
                       <div className="flex items-center justify-between gap-2 pl-12 pr-1">
                         <span className="text-[11px] text-[#8c7b6b]">
                           {diff === 'hard'
-                            ? 'Tycoon · hunts monopolies & auctions'
+                            ? 'Tycoon · EV engine, bridge trades & 3-house rushes'
                             : diff === 'easy'
                               ? 'Casual · relaxed & forgiving'
                               : 'Balanced · fair trades & bids'}

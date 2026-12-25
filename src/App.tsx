@@ -785,7 +785,8 @@ export function App() {
     lastNoticeSeqRef.current = notice.seq;
     setActiveNotice(notice);
 
-    const baseHold = notice.kind === 'trade' ? 4500 : 3200;
+    const baseHold =
+      notice.kind === 'trade' || notice.kind === 'opening_roll' ? 4500 : 3200;
     const holdMs = Math.round(baseHold / speedRef.current);
     const timer = window.setTimeout(() => {
       setActiveNotice((cur) => (cur?.seq === notice.seq ? null : cur));
@@ -1006,11 +1007,19 @@ export function App() {
       !gameState ||
       gameState.phase === 'GAME_OVER' ||
       isAnimatingRoll ||
-      activeNotice ||
-      gameState.pendingTrade
+      activeNotice
     ) {
       return;
     }
+
+    // Pause bot loop while a human is reviewing a trade, but advance bot-to-bot trades after a spectator pause!
+    const pendingTradeRecipient = gameState.pendingTrade
+      ? gameState.players.find((p) => p.id === gameState.pendingTrade!.toPlayerId)
+      : null;
+    if (gameState.pendingTrade && !pendingTradeRecipient?.isBot) {
+      return;
+    }
+    const botTradeWatchTurn = Boolean(gameState.pendingTrade && pendingTradeRecipient?.isBot);
 
     const currentPlayer = gameState.players[gameState.currentPlayerIndex];
     const auctionBotTurn =
@@ -1025,11 +1034,12 @@ export function App() {
       gameState.pendingDebt &&
       gameState.players.find((p) => p.id === gameState.pendingDebt!.debtorId)?.isBot;
 
-    if (!currentPlayer.isBot && !auctionBotTurn && !debtBotTurn) return;
+    if (!botTradeWatchTurn && !currentPlayer.isBot && !auctionBotTurn && !debtBotTurn) return;
 
     const spd = speedRef.current;
-    const baseDelay =
-      gameState.phase === 'ACTION_CARD'
+    const baseDelay = botTradeWatchTurn
+      ? 3400
+      : gameState.phase === 'ACTION_CARD'
         ? 2800
         : gameState.phase === 'ROLL' || gameState.phase === 'BUY_OR_AUCTION'
           ? 2200
@@ -1038,6 +1048,15 @@ export function App() {
             : 1800;
 
     const timer = window.setTimeout(() => {
+      if (botTradeWatchTurn) {
+        setGameState((prev) => {
+          if (!prev) return prev;
+          const next = runBotStep(prev);
+          return next ?? prev;
+        });
+        return;
+      }
+
       if (currentPlayer.isBot && gameState.phase === 'ROLL') {
         if (currentPlayer.inJail) {
           const jailMove = shouldBotLeaveJail(gameState, currentPlayer);
@@ -2587,9 +2606,11 @@ export function App() {
         />
       )}
 
-      {/* Incoming trade offer (online: shown only to recipient; local: bot offer to human) */}
+      {/* Incoming trade offer for a human recipient (online: toPlayerId === localPlayerId; local: recipient is not a bot) */}
       {gameState.pendingTrade &&
-        (!isOnlinePlaying || gameState.pendingTrade.toPlayerId === localPlayerId) && (
+        (isOnlinePlaying
+          ? gameState.pendingTrade.toPlayerId === localPlayerId
+          : !gameState.players.find((p) => p.id === gameState.pendingTrade!.toPlayerId)?.isBot) && (
           <TradeModal
             key={gameState.pendingTrade.id}
             state={gameState}
@@ -2612,16 +2633,20 @@ export function App() {
           />
         )}
 
-      {/* Live Trade Watch banner: visible to proposer, 3rd-party players & spectators in online matches */}
-      {isOnlinePlaying &&
-        gameState.pendingTrade &&
-        gameState.pendingTrade.toPlayerId !== localPlayerId && (
+      {/* Live Trade Watch banner: spectate bot-to-bot deals locally AND online, plus 3rd-party/proposer online deals */}
+      {gameState.pendingTrade &&
+        (isOnlinePlaying
+          ? gameState.pendingTrade.toPlayerId !== localPlayerId
+          : Boolean(
+              gameState.players.find((p) => p.id === gameState.pendingTrade!.toPlayerId)?.isBot,
+            )) && (
           <TradeWatchBanner
+            key={gameState.pendingTrade.id}
             state={gameState}
             offer={gameState.pendingTrade}
-            isProposer={gameState.pendingTrade.fromPlayerId === localPlayerId}
+            isProposer={isOnlinePlaying && gameState.pendingTrade.fromPlayerId === localPlayerId}
             onCancelTrade={
-              gameState.pendingTrade.fromPlayerId === localPlayerId
+              isOnlinePlaying && gameState.pendingTrade.fromPlayerId === localPlayerId
                 ? () => online.send({ type: 'CANCEL_TRADE' })
                 : undefined
             }

@@ -24,6 +24,7 @@ import {
   GameState,
   HouseRules,
   LogEntry,
+  OpeningRollEntry,
   Player,
   PlayerSetupConfig,
   PropertyState,
@@ -75,9 +76,74 @@ function appendLog(
   return { ...state, logs };
 }
 
+function rollOpeningOrder(players: Player[]): {
+  winnerIndex: number;
+  rolls: OpeningRollEntry[];
+  hadTieBreaker: boolean;
+} {
+  if (players.length <= 1) {
+    return {
+      winnerIndex: 0,
+      rolls: players.map((p) => ({ playerId: p.id, dice: [6, 6], total: 12, isWinner: true })),
+      hadTieBreaker: false,
+    };
+  }
+
+  const initialDice: Array<[number, number]> = players.map(() => [
+    Math.floor(Math.random() * 6) + 1,
+    Math.floor(Math.random() * 6) + 1,
+  ]);
+  const tieBreakDice: Array<[number, number] | undefined> = players.map(() => undefined);
+  let activeDice = initialDice.map((d) => [...d] as [number, number]);
+  let contenders = players.map((_, idx) => idx);
+  let hadTieBreaker = false;
+
+  for (let round = 0; round < 20; round++) {
+    let maxTotal = -1;
+    for (const idx of contenders) {
+      const t = activeDice[idx][0] + activeDice[idx][1];
+      if (t > maxTotal) maxTotal = t;
+    }
+    const tied = contenders.filter((idx) => activeDice[idx][0] + activeDice[idx][1] === maxTotal);
+    if (tied.length === 1) {
+      const winnerIndex = tied[0];
+      const rolls: OpeningRollEntry[] = players.map((p, idx) => ({
+        playerId: p.id,
+        dice: initialDice[idx],
+        total: initialDice[idx][0] + initialDice[idx][1],
+        tieBreaker: tieBreakDice[idx],
+        isWinner: idx === winnerIndex,
+      }));
+      return { winnerIndex, rolls, hadTieBreaker };
+    }
+    hadTieBreaker = true;
+    contenders = tied;
+    for (const idx of contenders) {
+      const reroll: [number, number] = [
+        Math.floor(Math.random() * 6) + 1,
+        Math.floor(Math.random() * 6) + 1,
+      ];
+      activeDice[idx] = reroll;
+      tieBreakDice[idx] = reroll;
+    }
+  }
+
+  // Fallback after 20 straight ties (astronomically rare)
+  const winnerIndex = contenders[Math.floor(Math.random() * contenders.length)];
+  const rolls: OpeningRollEntry[] = players.map((p, idx) => ({
+    playerId: p.id,
+    dice: initialDice[idx],
+    total: initialDice[idx][0] + initialDice[idx][1],
+    tieBreaker: tieBreakDice[idx],
+    isWinner: idx === winnerIndex,
+  }));
+  return { winnerIndex, rolls, hadTieBreaker };
+}
+
 export function createInitialGameState(
   configs: PlayerSetupConfig[],
   rules: HouseRules,
+  options?: { randomizeFirstPlayer?: boolean },
 ): GameState {
   const personalityPool = shuffle<BotPersonality>([
     'shark',
@@ -138,11 +204,40 @@ export function createInitialGameState(
     }
   }
 
+  const shouldRollFirst = options?.randomizeFirstPlayer ?? true;
+  let startingPlayerIndex = 0;
+  let openingNotice: TabletopNotice | undefined;
+
+  if (shouldRollFirst && players.length > 1) {
+    const rollOff = rollOpeningOrder(players);
+    startingPlayerIndex = rollOff.winnerIndex;
+    const starter = players[startingPlayerIndex];
+    const starterRoll = rollOff.rolls[startingPlayerIndex];
+    const summary = rollOff.rolls
+      .map((r, idx) => `${players[idx].name} ${r.total}`)
+      .join(', ');
+    initialLogs.unshift(
+      makeLog(
+        1,
+        `Opening roll-off: ${starter.name} rolled ${starterRoll.dice[0]}+${starterRoll.dice[1]} (${starterRoll.total}) to go first! (${summary})`,
+        'info',
+      ),
+    );
+    openingNotice = {
+      seq: 1,
+      kind: 'opening_roll',
+      title: `${starter.name} goes first`,
+      subtitle: rollOff.hadTieBreaker ? 'Highest opening roll (tie-breaker)' : 'Highest opening dice roll',
+      toPlayerId: starter.id,
+      openingRolls: rollOff.rolls,
+    };
+  }
+
   return {
     id: `zm-${Date.now()}`,
     turnNumber: 1,
     players,
-    currentPlayerIndex: 0,
+    currentPlayerIndex: startingPlayerIndex,
     properties,
     phase: 'ROLL',
     lastDice: [1, 1],
@@ -157,10 +252,13 @@ export function createInitialGameState(
     auction: null,
     pendingTrade: null,
     lastBotTradeTurnByPlayer: {},
+    lastBotToBotTradeTurnByPlayer: {},
+    rejectedBotDeals: {},
     pendingDebt: null,
     winnerId: null,
     logs: initialLogs,
     chat: [],
+    lastNotice: openingNotice,
   };
 }
 
@@ -1184,6 +1282,31 @@ export function logTradeProposal(
   );
 }
 
+export function getTradeOfferSignature(offer: TradeOffer): string {
+  const off = [...offer.offerPropertyIds].sort((a, b) => a - b).join(',');
+  const req = [...offer.requestPropertyIds].sort((a, b) => a - b).join(',');
+  return `${offer.fromPlayerId}->${offer.toPlayerId}|${off}|${req}`;
+}
+
+export function recordRejectedBotDeal(state: GameState, offer: TradeOffer): GameState {
+  const sig = getTradeOfferSignature(offer);
+  const existing = state.rejectedBotDeals ?? {};
+  const pruned: Record<string, { turn: number; cashSweetener: number }> = {};
+  for (const [k, v] of Object.entries(existing)) {
+    if (state.turnNumber - v.turn <= 12) {
+      pruned[k] = v;
+    }
+  }
+  pruned[sig] = {
+    turn: state.turnNumber,
+    cashSweetener: Math.max(offer.offerCash - offer.requestCash, 0),
+  };
+  return {
+    ...state,
+    rejectedBotDeals: pruned,
+  };
+}
+
 export function logTradeRejection(
   state: GameState,
   offer: TradeOffer,
@@ -1191,8 +1314,9 @@ export function logTradeRejection(
 ): GameState {
   const { fromName, toName, fromSummary, toSummary } = formatTradeSummary(state, offer);
   const reasonSuffix = reason ? ` (${reason})` : '';
+  const withMemory = recordRejectedBotDeal(state, offer);
   return appendLog(
-    state,
+    withMemory,
     `${toName} declined ${fromName}'s trade (${fromSummary} for ${toSummary})${reasonSuffix}.`,
     'trade',
   );

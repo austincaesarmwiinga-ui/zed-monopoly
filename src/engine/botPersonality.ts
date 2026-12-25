@@ -562,26 +562,32 @@ const TRADE_LINES: VoiceBank = {
   shark: [
     'Pleasure doing business, {rival}. Pretty sure I got the better half of that deal.',
     'Deal closed with {rival}. Watch how fast this turns into a monopoly.',
+    'Smart move cutting a deal with me, {rival}—now let us squeeze the rest of the board.',
   ],
   diplomat: [
     'A true win-win trade with {rival}! That is how you play the table.',
     'Handshakes all around—pleasure negotiating with you, {rival}!',
+    'Mutually profitable swap with {rival}. This table just got serious.',
   ],
   gambler: [
     'Shook hands with {rival}! Let us see who won that trade in five turns!',
     'Big swap with {rival}! Love shaking up the board!',
+    'High-stakes deal done with {rival}—time to rush houses and watch the fireworks!',
   ],
   accountant: [
     'Trade with {rival} settled. Both balance sheets look stronger.',
-    'Executed value-positive swap with {rival}.',
+    'Executed value-positive swap with {rival}. Expected rent yield just jumped.',
+    'Clean EV upgrade with {rival}—capital is already earmarked for houses.',
   ],
   showboat: [
     'Blockbuster deal with {rival}! Headlines across all ten provinces!',
     'That is how tycoons make moves—cheers, {rival}!',
+    'Hope the rest of the table was watching—{rival} and I just flipped the board!',
   ],
   underdog: [
     'Pulled off a trade with {rival}! Maybe I do have a shot after all!',
     'Big handshake with {rival}—fingers crossed this sparks a comeback!',
+    'Had to make a move with {rival} before the leader runs away with the match!',
   ],
 };
 
